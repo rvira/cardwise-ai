@@ -2,6 +2,8 @@ import re
 import fitz
 from dataclasses import dataclass
 
+from src.cards import CARDS  # canonical catalog (see src/cards.py)
+
 RATE_PATTERNS = [
     r"\d{1,3}\s?%",  # "5%", "1.5 %"
     r"\d{1,2}\s?x\s+reward",  # "10X Reward", "5x reward"
@@ -43,34 +45,6 @@ def load_card_pdf(pdf_path, card_name, card_id, issuer, card_type, annual_fee):
         raw_text="\n\n".join(pages),
         source_path=pdf_path,
     )
-
-
-CARDS = [
-    {
-        "pdf": "data/raw/sbi_simplyclick.pdf",
-        "card_name": "SBI SimplyCLICK",
-        "card_id": "sbi_simplyclick",
-        "issuer": "SBI Card",
-        "card_type": "online-shopping",
-        "annual_fee": 499,
-    },
-    {
-        "pdf": "data/raw/axis_ace.pdf",
-        "card_name": "Axis ACE",
-        "card_id": "axis_ace",
-        "issuer": "Axis Bank",
-        "card_type": "cashback",
-        "annual_fee": 499,
-    },
-    {
-        "pdf": "data/raw/hdfc_millennia.pdf",
-        "card_name": "HDFC Millennia",
-        "card_id": "hdfc_millennia",
-        "issuer": "HDFC Bank",
-        "card_type": "cashback",
-        "annual_fee": 1000,
-    },
-]
 
 
 def load_card(card: dict) -> CardDocument:

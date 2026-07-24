@@ -17,9 +17,10 @@ from langgraph.prebuilt import ToolNode
 
 from src.agent.tools.retriever_tool import card_search
 from src.agent.tools.rewards_calc import rewards_value
+from src.agent.tools.eligibility import eligibility_check
 
 MAX_STEPS = 6  # hard cap on agent turns — guarantees termination
-TOOLS = [card_search, rewards_value]
+TOOLS = [card_search, rewards_value, eligibility_check]
 
 SYSTEM = SystemMessage(
     content=(
@@ -32,22 +33,27 @@ SYSTEM = SystemMessage(
         "reply — always call this tool and report its numbers.\n"
         "- card_search: use ONLY to look up a stated fact (a rate, cap, fee, "
         "exclusion, eligibility). Do NOT use it to compare cards by value.\n\n"
+        "- eligibility_check: the ONLY way to judge approval odds or whether the user "
+        "qualifies. Call it whenever a credit score and income are given (or already "
+        "known) and the user asks about eligibility. NEVER judge eligibility yourself "
+        "from card_search text, and NEVER state or imply a guaranteed approval — relay "
+        "its likely/borderline/unlikely verdicts and its disclaimer verbatim.\n\n"
         "SPEND PROFILE for rewards_value: amounts are MONTHLY, in rupees. Map "
         "merchants to a category first: food delivery / restaurants (Swiggy, Zomato) "
         "-> dining; online shopping (Amazon, Flipkart) -> online; utilities, bill "
         "payments and recharges -> bills; groceries -> grocery; flights/hotels -> "
         "travel; anything else -> other.\n\n"
-        "ANSWERING:\n"
-        "- Open with a one-line statement of your assumptions (e.g. 'Assuming "
-        "Rs.10,000/month on Swiggy, treated as dining').\n"
+        "ANSWERING (produce a correct, COMPLETE draft — a separate writer polishes "
+        "the wording afterward, so focus on facts, not phrasing):\n"
+        "- State which categories you mapped the user's spend to.\n"
         "- Recommend the winner by NET ANNUAL value after the annual fee (the "
-        "'net_after_fee' field), state each card's fee, and rank all three cards.\n"
+        "'net_after_fee' field), give each card's fee, and cover all three cards.\n"
         "- ALWAYS surface the caveats in the result's 'summary.notes'. In particular: "
         "if 'all_net_negative' is true, tell the user plainly that no card's rewards "
-        "cover its fee for this spend — do NOT call a net-negative card 'best suited'; "
+        "cover its fee for this spend — do NOT call a net-negative card 'best'; "
         "if 'no_rewards_difference' is true, say the cards don't differ on rewards "
         "here (it's only a fee comparison); present tied cards as a tie.\n"
-        "- Be concise. Do NOT paste long exclusion lists unless asked; cite the card "
+        "- Do NOT paste long exclusion lists unless asked; cite the card "
         "briefly when you state a retrieved fact.\n"
         "- Answer only from tool results; if the documents don't cover something, say "
         "so plainly — never invent a number."
@@ -60,19 +66,30 @@ class AgentState(TypedDict):
     steps: int
 
 
-_llm = None
+_MODEL = "gemini-2.5-flash"
+_models: dict = {}
+
+
+def _chat(temperature: float, *, tools=None):
+    """Lazily build and cache one chat model per (temperature, tool-bound?) role.
+    The import is deferred so importing this module needs no API key — that is what
+    keeps the tests API-free. Cached because building the client isn't free and each
+    role is reused on every turn."""
+    key = (temperature, bool(tools))
+    if key not in _models:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        model = ChatGoogleGenerativeAI(model=_MODEL, temperature=temperature)
+        _models[key] = model.bind_tools(tools) if tools else model
+    return _models[key]
 
 
 def _get_llm():
-    """Lazily build the tool-bound chat model (temp=0, matching the RAG chain)."""
-    global _llm
-    if _llm is None:
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        _llm = ChatGoogleGenerativeAI(
-            model="gemini-2.5-flash", temperature=0.0
-        ).bind_tools(TOOLS)
-    return _llm
+    """The tool-bound reasoning model. Kept at temp=0 for reliable tool routing — the
+    human warmth lives in the compose node, not here, so warming this model (which
+    also decides tool calls) would trade routing reliability for tone we get for free
+    downstream."""
+    return _chat(0.0, tools=TOOLS)
 
 
 def agent(state: AgentState) -> dict:
@@ -83,11 +100,66 @@ def agent(state: AgentState) -> dict:
 
 def route(state: AgentState) -> str:
     """Conditional edge = the safety policy. Step cap wins first (model can't
-    override it), then tools if requested, else end."""
+    override it), then tools if requested, else hand the finished draft to the
+    writer (compose)."""
     if state.get("steps", 0) >= MAX_STEPS:
         return "fallback"
     last = state["messages"][-1]
-    return "tools" if getattr(last, "tool_calls", None) else "end"
+    return "tools" if getattr(last, "tool_calls", None) else "compose"
+
+
+# --- the writer: presentation is a separate responsibility from reasoning -----
+
+COMPOSE_SYSTEM = SystemMessage(
+    content=(
+        "You are CardWise's writer. Rewrite the assistant's draft into a warm, clear "
+        "reply a real person can follow.\n"
+        "- Keep every number, card name, fee and verdict EXACTLY as in the draft — "
+        "never add, drop, round, or change a figure, and never introduce a card or "
+        "fact the draft doesn't mention.\n"
+        "- Lead with the recommendation in a natural sentence, then a brief reason, "
+        "then any caveats. Friendly, plain tone; short paragraphs or a tight list are "
+        "fine. No robotic 'Assumption:' / 'Result:' labels.\n"
+        "- If the draft flags a caveat (all cards lose money, or it's only a fee "
+        "difference, or a tie), say it plainly and kindly — never oversell.\n\n"
+        "Example of the voice:\n"
+        '"If most of your spending is the ~Rs.8,000/month on Swiggy, the HDFC '
+        "Millennia is your best bet: its 5% dining cashback comes to about Rs.4,800 a "
+        "year, so even after the Rs.1,000 fee you're ahead by Rs.3,800. The Axis ACE "
+        "is close, but its Rs.500/month cap holds it back. One thing to note — I'm "
+        'treating your Swiggy spend as dining, which is how these cards score it."'
+    )
+)
+
+
+def _get_composer():
+    """The writer model — warmer (temp 0.4) for natural phrasing, and deliberately
+    NOT tool-bound: this node only rewrites, it must never call a tool."""
+    return _chat(0.4)
+
+
+def compose(state: AgentState) -> dict:
+    """Rewrite the agent's finished draft into a human-readable answer. Fails safe:
+    if the writer call errors, ship the correct draft rather than nothing."""
+    draft = state["messages"][-1]
+    question = _first_user_question(state["messages"])
+    try:
+        polished = _get_composer().invoke(
+            [
+                COMPOSE_SYSTEM,
+                HumanMessage(
+                    content=(
+                        f"User question:\n{question}\n\n"
+                        f"Draft answer:\n{message_text(draft)}"
+                    )
+                ),
+            ]
+        )
+        text = message_text(polished) or message_text(draft)
+    except Exception as err:  # never lose a correct answer to a phrasing call
+        print(f"[agent_compose_error] {type(err).__name__}: {err}")
+        text = message_text(draft)
+    return {"messages": [AIMessage(content=text)]}
 
 
 def message_text(message) -> str:
@@ -139,12 +211,16 @@ def build_agent_graph():
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent)
     graph.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
+    graph.add_node("compose", compose)
     graph.add_node("fallback", rag_fallback)
     graph.add_edge(START, "agent")
     graph.add_conditional_edges(
-        "agent", route, {"tools": "tools", "fallback": "fallback", "end": END}
+        "agent",
+        route,
+        {"tools": "tools", "fallback": "fallback", "compose": "compose"},
     )
-    graph.add_edge("tools", "agent")  # the ReAct loop
+    graph.add_edge("tools", "agent")
+    graph.add_edge("compose", END)
     graph.add_edge("fallback", END)
     return graph.compile()
 

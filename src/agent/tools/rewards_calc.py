@@ -19,59 +19,12 @@ import json
 
 from langchain_core.tools import tool
 
+from src.agent.tools._validation import parse_json_object, validate_number
+from src.cards import CARD_RATES  # canonical catalog (see src/cards.py)
+
 # Allow-list of spend categories. Any key outside this set is rejected — the LLM
 # does not get to invent categories the rate tables don't cover.
 SPEND_CATEGORIES = ("dining", "grocery", "online", "bills", "travel", "other")
-
-# Illustrative cashback-equivalent rates for the three catalogued cards. These are
-# hardcoded demo values (not lifted verbatim from each card's T&C) — the *mechanism*
-# and its determinism are the point, not authoritative bps; move to data/ when the
-# numbers need to be canonical. `annual_fee` mirrors src/ingestion/loader.py CARDS.
-CARD_RATES = {
-    "sbi_simplyclick": {
-        "name": "SBI SimplyCLICK",
-        "rates": {
-            "online": 0.025,
-            "dining": 0.025,
-            "grocery": 0.01,
-            "bills": 0.01,
-            "travel": 0.01,
-            "other": 0.01,
-        },
-        "annual_fee": 499,
-        "monthly_cap": None,
-    },
-    "axis_ace": {
-        "name": "Axis ACE",
-        "rates": {
-            "bills": 0.05,
-            "dining": 0.04,
-            "online": 0.015,
-            "grocery": 0.015,
-            "travel": 0.01,
-            "other": 0.015,
-        },
-        "annual_fee": 499,
-        # Axis ACE caps its 4%/5% accelerated categories (Swiggy/Zomato/Ola +
-        # utility/recharge bill payments) at Rs.500/month combined. Modeled here as
-        # an overall monthly reward cap — a simplification, but it keeps the tool in
-        # agreement with the source documents for accelerated-spend queries.
-        "monthly_cap": 500,
-    },
-    "hdfc_millennia": {
-        "name": "HDFC Millennia",
-        "rates": {
-            "online": 0.05,
-            "dining": 0.05,
-            "grocery": 0.01,
-            "bills": 0.01,
-            "travel": 0.01,
-            "other": 0.01,
-        },
-        "annual_fee": 1000,
-        "monthly_cap": 1000,  # HDFC Millennia caps cashback at ₹1000/month
-    },
-}
 
 _MAX_INPUT_LEN = 2000  # cap the untrusted JSON string before parsing (DoS guard)
 _MAX_MONTHLY_SPEND = 100_000_000  # ₹10cr/mo — reject absurd values, keep math finite
@@ -82,15 +35,8 @@ def _parse_spend(spend_profile_json: str) -> dict:
     dict: allow-list categories, require finite non-negative numbers, reject
     everything else. Raises ``ValueError`` with a client-safe message on any
     problem (no stack trace, no provider internals)."""
-    if not isinstance(spend_profile_json, str):
-        raise ValueError("spend profile must be a JSON string")
-    if len(spend_profile_json) > _MAX_INPUT_LEN:
-        raise ValueError("spend profile is too long")
-    try:
-        raw = json.loads(spend_profile_json)
-    except (json.JSONDecodeError, ValueError):
-        raise ValueError("spend profile must be valid JSON")
-    if not isinstance(raw, dict) or not raw:
+    raw = parse_json_object(spend_profile_json, max_len=_MAX_INPUT_LEN)
+    if not raw:  # emptiness is this tool's concern: no categories == nothing to score
         raise ValueError(
             'spend profile must be a non-empty object, e.g. {"dining": 8000}'
         )
@@ -101,15 +47,9 @@ def _parse_spend(spend_profile_json: str) -> dict:
             raise ValueError(
                 f"unknown category {category!r}; allowed: {', '.join(SPEND_CATEGORIES)}"
             )
-        # bool is an int subclass — exclude it so True/False can't pose as amounts.
-        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
-            raise ValueError(f"amount for {category!r} must be a number")
-        # json.loads accepts NaN/Infinity by default — reject non-finite values.
-        if amount != amount or amount in (float("inf"), float("-inf")):
-            raise ValueError(f"amount for {category!r} must be finite")
-        if amount < 0 or amount > _MAX_MONTHLY_SPEND:
-            raise ValueError(f"amount for {category!r} is out of range")
-        spend[category] = float(amount)
+        spend[category] = validate_number(
+            amount, f"amount for {category!r}", lo=0, hi=_MAX_MONTHLY_SPEND
+        )
     return spend
 
 

@@ -38,6 +38,16 @@ def _tool_call_msg(call_id, name="card_search", args=None):
     )
 
 
+class _FakeComposer:
+    """Stands in for the writer model so the full-loop tests stay API-free. Echoes
+    the draft with a prefix so we can assert the composed message reached the user
+    AND that the draft's facts survived the rewrite (number-preservation contract)."""
+
+    def invoke(self, messages):
+        draft = messages[-1].content.split("Draft answer:\n", 1)[-1]
+        return AIMessage(content=f"Polished: {draft}")
+
+
 class _FakeRetriever:
     def __init__(self, docs=None, raises=False):
         self._docs = docs or [
@@ -67,9 +77,11 @@ def test_route_to_tools_when_model_requests_a_tool():
     assert G.route(state) == "tools"
 
 
-def test_route_ends_on_plain_answer():
+def test_route_sends_plain_answer_to_composer():
+    # A finished answer (no tool calls, under the cap) goes to the writer node,
+    # not straight to END — the writer polishes it before the user sees it.
     state = {"messages": [AIMessage(content="here is the answer")], "steps": 1}
-    assert G.route(state) == "end"
+    assert G.route(state) == "compose"
 
 
 def test_step_cap_wins_even_with_a_pending_tool_call():
@@ -91,6 +103,7 @@ def test_factual_query_calls_tool_then_answers(monkeypatch):
         ]
     )
     monkeypatch.setattr(G, "_get_llm", lambda: fake)
+    monkeypatch.setattr(G, "_get_composer", lambda: _FakeComposer())
     monkeypatch.setattr(retriever_tool, "_get_retriever", lambda: _FakeRetriever())
 
     result = G.app.invoke(
@@ -101,6 +114,8 @@ def test_factual_query_calls_tool_then_answers(monkeypatch):
     )
     kinds = [type(m).__name__ for m in result["messages"]]
     assert "ToolMessage" in kinds  # the tool actually executed
+    # Final message is the writer's output, and the draft's fact survived the rewrite.
+    assert result["messages"][-1].content.startswith("Polished:")
     assert "Rs. 499" in result["messages"][-1].content
 
 
@@ -119,6 +134,7 @@ def test_tool_failure_recovers_via_tool_message(monkeypatch):
         ]
     )
     monkeypatch.setattr(G, "_get_llm", lambda: fake)
+    monkeypatch.setattr(G, "_get_composer", lambda: _FakeComposer())
     monkeypatch.setattr(
         retriever_tool, "_get_retriever", lambda: _FakeRetriever(raises=True)
     )
@@ -131,6 +147,22 @@ def test_tool_failure_recovers_via_tool_message(monkeypatch):
 
 
 # --- step cap integration: runaway loop -> fallback answer -------------------
+
+
+def test_compose_fails_safe_to_draft(monkeypatch):
+    # If the writer model errors, the user must still get the correct draft, not an
+    # empty message or a crash — correctness outranks phrasing.
+    fake = _FakeLLM([AIMessage(content="The annual fee for Axis ACE is Rs. 499.")])
+
+    class _BoomComposer:
+        def invoke(self, _messages):
+            raise RuntimeError("boom: writer model down")
+
+    monkeypatch.setattr(G, "_get_llm", lambda: fake)
+    monkeypatch.setattr(G, "_get_composer", lambda: _BoomComposer())
+
+    result = G.app.invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    assert result["messages"][-1].content == "The annual fee for Axis ACE is Rs. 499."
 
 
 def test_runaway_loop_hits_fallback_and_still_answers(monkeypatch):
