@@ -106,7 +106,7 @@ def test_factual_query_calls_tool_then_answers(monkeypatch):
     monkeypatch.setattr(G, "_get_composer", lambda: _FakeComposer())
     monkeypatch.setattr(retriever_tool, "_get_retriever", lambda: _FakeRetriever())
 
-    result = G.app.invoke(
+    result = G.build_agent_graph().invoke(
         {
             "messages": [HumanMessage(content="What is the Axis ACE annual fee?")],
             "steps": 0,
@@ -139,7 +139,7 @@ def test_tool_failure_recovers_via_tool_message(monkeypatch):
         retriever_tool, "_get_retriever", lambda: _FakeRetriever(raises=True)
     )
 
-    result = G.app.invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
     tool_msgs = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert tool_msgs  # the failure surfaced as a ToolMessage
     assert isinstance(result["messages"][-1], AIMessage)
@@ -161,7 +161,7 @@ def test_compose_fails_safe_to_draft(monkeypatch):
     monkeypatch.setattr(G, "_get_llm", lambda: fake)
     monkeypatch.setattr(G, "_get_composer", lambda: _BoomComposer())
 
-    result = G.app.invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
     assert result["messages"][-1].content == "The annual fee for Axis ACE is Rs. 499."
 
 
@@ -187,7 +187,45 @@ def test_runaway_loop_hits_fallback_and_still_answers(monkeypatch):
 
     monkeypatch.setattr(chain_mod, "build_answer_chain", lambda: _FakeChain())
 
-    result = G.app.invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
     # The graph terminated (cap enforced) and produced the fallback answer.
     assert result["steps"] >= G.MAX_STEPS
     assert result["messages"][-1].content.startswith("Fallback answer")
+
+
+# --- conversation memory: persisted state per thread_id (AI-4c.2) ------------
+
+
+def test_checkpointer_remembers_prior_turn_and_isolates_threads(monkeypatch):
+    # Memory = persisted graph state keyed by thread_id. Two turns on the same
+    # thread: the 2nd invoke's state must still contain the 1st turn's message
+    # (that IS the memory) — and a different thread must NOT see it (isolation).
+    # No API: one scripted answer per turn, no tool calls.
+    fake = _FakeLLM(
+        [
+            AIMessage(content="Noted: Rs.8000/month on dining."),
+            AIMessage(content="Given your dining spend, I'd suggest HDFC Millennia."),
+        ]
+    )
+    monkeypatch.setattr(G, "_get_llm", lambda: fake)
+    monkeypatch.setattr(G, "_get_composer", lambda: _FakeComposer())
+
+    cfg = {"configurable": {"thread_id": "mem-remembers"}}
+    G.app.invoke(
+        {"messages": [HumanMessage(content="I spend Rs.8000/mo on dining.")], "steps": 0},
+        cfg,
+    )
+    # Turn 2 on the SAME thread: the accumulated state carries turn 1's question.
+    r2 = G.app.invoke(
+        {"messages": [HumanMessage(content="So which card should I get?")], "steps": 0},
+        cfg,
+    )
+    all_text = " ".join(G.message_text(m) for m in r2["messages"])
+    assert "8000" in all_text and "dining" in all_text  # turn 1 survived into turn 2
+
+    # A different thread starts empty — no cross-conversation bleed.
+    other = G.app.invoke(
+        {"messages": [HumanMessage(content="hello")], "steps": 0},
+        {"configurable": {"thread_id": "mem-isolated"}},
+    )
+    assert "8000" not in " ".join(G.message_text(m) for m in other["messages"])

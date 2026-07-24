@@ -14,6 +14,7 @@ load_dotenv()
 
 import json
 import os
+import uuid
 from string import Template
 
 import streamlit as st
@@ -180,11 +181,14 @@ def render_trace(trace):
                 st.markdown(step["content"])
 
 
-def render_agent_answer(question: str):
+def render_agent_answer(question: str, thread_id: str):
     """Agent mode: run the LangGraph agent (an LLM that picks between doc search and
     a deterministic rewards calculator), show its tool-call trace in a collapsible
     panel, then the answer. Returns (answer_text, trace) so both persist in history.
-    The agent searches all cards, so the sidebar card filter does not apply here."""
+    The agent searches all cards, so the sidebar card filter does not apply here.
+
+    ``thread_id`` scopes the agent's conversation memory to this browser session, so
+    follow-up questions ("so which should I get?") see the earlier turns."""
     try:
         from src.agent.graph import ask, message_text
     except ImportError:
@@ -196,7 +200,7 @@ def render_agent_answer(question: str):
         return msg, None
     try:
         with st.spinner("Agent is working (choosing tools, searching, calculating)…"):
-            result = ask(question)
+            result = ask(question, thread_id)
         messages = result["messages"]
         answer = message_text(messages[-1])
         trace = build_trace(messages, message_text)
@@ -444,6 +448,8 @@ with st.sidebar:
     st.divider()
     if st.button("🗑️ Clear conversation", use_container_width=True):
         st.session_state.messages = []
+        # New thread so the agent's memory resets too, not just the visible chat.
+        st.session_state.thread_id = uuid.uuid4().hex
         st.rerun()
 
     st.caption("Answers are grounded in official card documents, with citations.")
@@ -463,6 +469,11 @@ st.markdown(
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
+
+# A per-session id so the agent's conversation memory (LangGraph checkpointer) is
+# scoped to this browser session and not shared across users.
+if "thread_id" not in st.session_state:
+    st.session_state.thread_id = uuid.uuid4().hex
 
 # Replay prior conversation.
 for m in st.session_state.messages:
@@ -489,7 +500,7 @@ if prompt:
         st.markdown(prompt)
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         if retrieval_mode == "agent":
-            reply, trace = render_agent_answer(prompt)
+            reply, trace = render_agent_answer(prompt, st.session_state.thread_id)
         else:
             reply = render_streaming_answer(prompt, retrieval_mode, selected_cards)
             trace = None

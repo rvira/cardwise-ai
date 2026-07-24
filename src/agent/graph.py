@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Annotated, TypedDict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph, add_messages
 from langgraph.prebuilt import ToolNode
 
@@ -207,7 +208,10 @@ def rag_fallback(state: AgentState) -> dict:
     return {"messages": [AIMessage(content=answer)]}
 
 
-def build_agent_graph():
+def build_agent_graph(checkpointer=None):
+    """Compile the agent graph. Pass a ``checkpointer`` to persist state per
+    ``thread_id`` (that is how the agent gets conversation memory — see ``ask``);
+    omit it for a stateless graph (tests build one so they need no thread config)."""
     graph = StateGraph(AgentState)
     graph.add_node("agent", agent)
     graph.add_node("tools", ToolNode(TOOLS, handle_tool_errors=True))
@@ -222,12 +226,26 @@ def build_agent_graph():
     graph.add_edge("tools", "agent")
     graph.add_edge("compose", END)
     graph.add_edge("fallback", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
-app = build_agent_graph()  # compiled at import; cheap + API-free (LLM is lazy)
+# Conversation memory = persisted graph state, keyed by thread_id. MemorySaver is
+# in-process (per server process): memory survives Streamlit reruns but not a
+# restart. Swap for SqliteSaver to persist across restarts — the production path.
+app = build_agent_graph(MemorySaver())
 
 
-def ask(question: str) -> dict:
-    """Run the agent on one question; result['messages'] IS the tool-call trace."""
-    return app.invoke({"messages": [HumanMessage(content=question)], "steps": 0})
+def ask(question: str, thread_id: str = "default") -> dict:
+    """Run the agent on one question. Pass a stable ``thread_id`` to give the agent
+    memory of earlier turns in that conversation; different thread_ids are isolated.
+
+    The checkpointer accumulates the FULL history internally (so the agent sees
+    prior turns), but the returned ``result['messages']`` is sliced to just THIS
+    turn — callers render it as one turn's tool-call trace."""
+    config = {"configurable": {"thread_id": thread_id}}
+    prior = (app.get_state(config).values or {}).get("messages", [])
+    result = dict(
+        app.invoke({"messages": [HumanMessage(content=question)], "steps": 0}, config)
+    )
+    result["messages"] = result["messages"][len(prior) :]
+    return result
