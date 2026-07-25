@@ -93,9 +93,19 @@ def _get_llm():
     return _chat(0.0, tools=TOOLS)
 
 
-def agent(state: AgentState) -> dict:
-    """Reasoning node: model either answers or requests a tool call; bump the step."""
-    reply = _get_llm().invoke([SYSTEM] + state["messages"])
+def agent(state: AgentState, config=None) -> dict:
+    """Reasoning node: model either answers or requests a tool call; bump the step.
+    If a ``user_id`` is supplied in the config, prepend that user's saved profile to
+    the system message so the agent personalises from durable facts (AI-4c.3)."""
+    system = SYSTEM
+    uid = (config or {}).get("configurable", {}).get("user_id")
+    if uid:
+        from src.memory.profile import format_profile, load_profile
+
+        profile_line = format_profile(load_profile(uid))
+        if profile_line:
+            system = SystemMessage(content=SYSTEM.content + "\n\n" + profile_line)
+    reply = _get_llm().invoke([system] + state["messages"])
     return {"messages": [reply], "steps": state.get("steps", 0) + 1}
 
 
@@ -235,14 +245,32 @@ def build_agent_graph(checkpointer=None):
 app = build_agent_graph(MemorySaver())
 
 
-def ask(question: str, thread_id: str = "default") -> dict:
+def ask(question: str, thread_id: str = "default", user_id: str | None = None) -> dict:
     """Run the agent on one question. Pass a stable ``thread_id`` to give the agent
-    memory of earlier turns in that conversation; different thread_ids are isolated.
+    conversation memory of earlier turns; different thread_ids are isolated.
+
+    Pass a ``user_id`` to also use the durable user profile: stated facts (spend,
+    credit score, income) are extracted from the question and saved, and the saved
+    profile is injected into the agent's context (AI-4c.3). Profile persistence is
+    independent of thread_id, so it survives clearing a conversation.
 
     The checkpointer accumulates the FULL history internally (so the agent sees
     prior turns), but the returned ``result['messages']`` is sliced to just THIS
     turn — callers render it as one turn's tool-call trace."""
-    config = {"configurable": {"thread_id": thread_id}}
+    if user_id:
+        from src.memory.profile import extract_profile_updates, save_profile
+
+        updates = extract_profile_updates(question)
+        if updates:
+            try:
+                save_profile(user_id, updates)
+            except (ValueError, OSError) as err:  # never fail a turn on a profile write
+                print(f"[profile_save_error] {type(err).__name__}: {err}")
+
+    configurable = {"thread_id": thread_id}
+    if user_id:
+        configurable["user_id"] = user_id
+    config = {"configurable": configurable}
     prior = (app.get_state(config).values or {}).get("messages", [])
     result = dict(
         app.invoke({"messages": [HumanMessage(content=question)], "steps": 0}, config)

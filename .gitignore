@@ -11,6 +11,9 @@ venv/
 # Generated vector store
 chroma_db/
 
+# Persisted user profiles (per-user data, written at runtime)
+data/profiles/
+
 # Streamlit secrets (never commit; config.toml is fine)
 .streamlit/secrets.toml
 

@@ -229,3 +229,32 @@ def test_checkpointer_remembers_prior_turn_and_isolates_threads(monkeypatch):
         {"configurable": {"thread_id": "mem-isolated"}},
     )
     assert "8000" not in " ".join(G.message_text(m) for m in other["messages"])
+
+
+# --- profile memory: saved facts injected into the system prompt (AI-4c.3) ---
+
+
+def test_saved_profile_is_injected_into_system_prompt(monkeypatch, tmp_path):
+    # A user_id in the config makes the agent node prepend that user's saved profile
+    # to the system message. Capture what the model actually receives.
+    from src.memory import profile as P
+
+    monkeypatch.setattr(P, "PROFILE_DIR", tmp_path)
+    P.save_profile("u1", {"credit_score": 720, "spend": {"dining": 8000}})
+
+    captured = {}
+
+    class _CapturingLLM:
+        def invoke(self, messages):
+            captured["system"] = messages[0].content
+            return AIMessage(content="ok")
+
+    monkeypatch.setattr(G, "_get_llm", lambda: _CapturingLLM())
+    monkeypatch.setattr(G, "_get_composer", lambda: _FakeComposer())
+
+    G.app.invoke(
+        {"messages": [HumanMessage(content="which card suits me?")], "steps": 0},
+        {"configurable": {"thread_id": "pt", "user_id": "u1"}},
+    )
+    assert "KNOWN USER PROFILE" in captured["system"]
+    assert "720" in captured["system"] and "dining" in captured["system"]

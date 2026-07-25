@@ -181,7 +181,7 @@ def render_trace(trace):
                 st.markdown(step["content"])
 
 
-def render_agent_answer(question: str, thread_id: str):
+def render_agent_answer(question: str, thread_id: str, user_id: str):
     """Agent mode: run the LangGraph agent (an LLM that picks between doc search and
     a deterministic rewards calculator), show its tool-call trace in a collapsible
     panel, then the answer. Returns (answer_text, trace) so both persist in history.
@@ -200,7 +200,7 @@ def render_agent_answer(question: str, thread_id: str):
         return msg, None
     try:
         with st.spinner("Agent is working (choosing tools, searching, calculating)…"):
-            result = ask(question, thread_id)
+            result = ask(question, thread_id, user_id)
         messages = result["messages"]
         answer = message_text(messages[-1])
         trace = build_trace(messages, message_text)
@@ -475,6 +475,11 @@ if "messages" not in st.session_state:
 if "thread_id" not in st.session_state:
     st.session_state.thread_id = uuid.uuid4().hex
 
+# A separate per-session id for the durable user profile. Unlike thread_id it is NOT
+# reset by "Clear conversation", so remembered facts (spend, score) outlive a chat.
+if "user_id" not in st.session_state:
+    st.session_state.user_id = uuid.uuid4().hex
+
 # Replay prior conversation.
 for m in st.session_state.messages:
     with st.chat_message(m["role"], avatar=AVATARS[m["role"]]):
@@ -500,7 +505,9 @@ if prompt:
         st.markdown(prompt)
     with st.chat_message("assistant", avatar=AVATARS["assistant"]):
         if retrieval_mode == "agent":
-            reply, trace = render_agent_answer(prompt, st.session_state.thread_id)
+            reply, trace = render_agent_answer(
+                prompt, st.session_state.thread_id, st.session_state.user_id
+            )
         else:
             reply = render_streaming_answer(prompt, retrieval_mode, selected_cards)
             trace = None
