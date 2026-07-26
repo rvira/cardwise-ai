@@ -256,7 +256,12 @@ def ask(question: str, thread_id: str = "default", user_id: str | None = None) -
 
     The checkpointer accumulates the FULL history internally (so the agent sees
     prior turns), but the returned ``result['messages']`` is sliced to just THIS
-    turn — callers render it as one turn's tool-call trace."""
+    turn — callers render it as one turn's tool-call trace.
+
+    Resumable: if a prior run on this thread was interrupted mid-graph (the
+    checkpointer's ``next`` is non-empty), the run is *resumed* from the last
+    checkpoint (``invoke(None)``) rather than restarted — finished nodes and the
+    tokens they spent are reused, not recomputed."""
     if user_id:
         from src.memory.profile import extract_profile_updates, save_profile
 
@@ -271,9 +276,15 @@ def ask(question: str, thread_id: str = "default", user_id: str | None = None) -
     if user_id:
         configurable["user_id"] = user_id
     config = {"configurable": configurable}
-    prior = (app.get_state(config).values or {}).get("messages", [])
-    result = dict(
-        app.invoke({"messages": [HumanMessage(content=question)], "steps": 0}, config)
-    )
+    snapshot = app.get_state(config)
+    prior = (snapshot.values or {}).get("messages", [])
+    if snapshot.next:
+        # Unfinished run on this thread — resume from the last checkpoint instead of
+        # re-running the finished nodes. `None` = "continue where you left off".
+        result = dict(app.invoke(None, config))
+    else:
+        result = dict(
+            app.invoke({"messages": [HumanMessage(content=question)], "steps": 0}, config)
+        )
     result["messages"] = result["messages"][len(prior) :]
     return result

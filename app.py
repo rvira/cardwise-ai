@@ -181,36 +181,32 @@ def render_trace(trace):
                 st.markdown(step["content"])
 
 
-def render_agent_answer(question: str, thread_id: str, user_id: str):
-    """Agent mode: run the LangGraph agent (an LLM that picks between doc search and
-    a deterministic rewards calculator), show its tool-call trace in a collapsible
-    panel, then the answer. Returns (answer_text, trace) so both persist in history.
-    The agent searches all cards, so the sidebar card filter does not apply here.
+def compute_agent_answer(question: str, thread_id: str, user_id: str):
+    """Run the LangGraph agent and RETURN (answer, trace) WITHOUT any Streamlit call.
 
-    ``thread_id`` scopes the agent's conversation memory to this browser session, so
-    follow-up questions ("so which should I get?") see the earlier turns."""
+    Rendering is deliberately left to the caller: because no ``st.*`` runs here, a
+    pending rerun (e.g. flipping the theme mid-answer) cannot fire *during* the
+    computation, so the tokens are spent exactly once. The caller can then persist
+    the finished turn to session_state BEFORE it renders — so an interrupted render
+    replays the saved answer instead of recomputing it.
+
+    ``thread_id`` scopes the agent's conversation memory to this session; the agent
+    searches all cards, so the sidebar card filter does not apply here. Any failure
+    maps to a friendly, generic message (details are logged server-side)."""
     try:
         from src.agent.graph import ask, message_text
     except ImportError:
-        msg = (
-            "⚠️ The agent isn't available — install its dependency with "
+        return (
+            "The agent isn't available — install its dependency with "
             "`pip install langgraph` and restart the app."
-        )
-        st.markdown(msg)
-        return msg, None
+        ), None
     try:
-        with st.spinner("Agent is working (choosing tools, searching, calculating)…"):
-            result = ask(question, thread_id, user_id)
+        result = ask(question, thread_id, user_id)
         messages = result["messages"]
-        answer = message_text(messages[-1])
-        trace = build_trace(messages, message_text)
+        return message_text(messages[-1]), build_trace(messages, message_text)
     except Exception as ex:
-        # Log full details server-side; show the client only a generic message.
         print(f"[agent_error] {type(ex).__name__}: {ex}")
-        answer, trace = friendly_error(ex), None
-    render_trace(trace)
-    st.markdown(answer)
-    return answer, trace
+        return friendly_error(ex), None
 
 
 st.set_page_config(
@@ -480,6 +476,12 @@ if "thread_id" not in st.session_state:
 if "user_id" not in st.session_state:
     st.session_state.user_id = uuid.uuid4().hex
 
+# The question awaiting an answer. Split from message rendering so that a rerun
+# during the (slow) agent generation — e.g. toggling the theme mid-answer — retries
+# the turn on the next run instead of dropping it (the question is already saved).
+if "pending" not in st.session_state:
+    st.session_state.pending = None
+
 # Replay prior conversation.
 for m in st.session_state.messages:
     with st.chat_message(m["role"], avatar=AVATARS[m["role"]]):
@@ -499,19 +501,42 @@ if not st.session_state.messages:
 prompt = st.chat_input("Ask about a credit card…") or clicked
 
 if prompt:
+    # Record the question and rerun *before* generating the (slow) answer, so the
+    # turn is committed to session_state first. Generation happens in the block
+    # below, driven by `pending` — that is what makes a turn survive a rerun that
+    # lands mid-generation (e.g. flipping the theme while the agent is working).
     prompt = prompt.strip()[:MAX_QUESTION_LEN]  # cap length; reject oversized input
     st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user", avatar=AVATARS["user"]):
-        st.markdown(prompt)
-    with st.chat_message("assistant", avatar=AVATARS["assistant"]):
-        if retrieval_mode == "agent":
-            reply, trace = render_agent_answer(
-                prompt, st.session_state.thread_id, st.session_state.user_id
+    st.session_state.pending = prompt
+    st.rerun()
+
+# Answer a pending question. Because the question already lives in
+# session_state.messages, an interrupted generation just re-runs this block on the
+# next script run rather than dropping the user's turn.
+if st.session_state.pending:
+    question = st.session_state.pending
+    if retrieval_mode == "agent":
+        with st.chat_message("assistant", avatar=AVATARS["assistant"]):
+            thinking = st.empty()
+            thinking.markdown("_🤖 Agent is working — searching, calculating…_")
+            # Compute with NO st.* calls, then persist BEFORE rendering: once the
+            # tokens are spent the turn is saved, so a rerun interrupting the render
+            # below (e.g. a theme toggle) replays it instead of recomputing.
+            reply, trace = compute_agent_answer(
+                question, st.session_state.thread_id, st.session_state.user_id
             )
-        else:
-            reply = render_streaming_answer(prompt, retrieval_mode, selected_cards)
-            trace = None
-    message = {"role": "assistant", "content": reply}
-    if trace:
-        message["trace"] = trace
-    st.session_state.messages.append(message)
+            message = {"role": "assistant", "content": reply}
+            if trace:
+                message["trace"] = trace
+            st.session_state.messages.append(message)
+            st.session_state.pending = None
+            thinking.empty()
+            render_trace(trace)
+            st.markdown(reply)
+    else:
+        # Non-agent RAG is a single, fast call — cheap to retry if interrupted, so it
+        # streams directly (persisted after, like before).
+        with st.chat_message("assistant", avatar=AVATARS["assistant"]):
+            reply = render_streaming_answer(question, retrieval_mode, selected_cards)
+        st.session_state.messages.append({"role": "assistant", "content": reply})
+        st.session_state.pending = None

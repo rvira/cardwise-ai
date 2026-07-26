@@ -139,7 +139,9 @@ def test_tool_failure_recovers_via_tool_message(monkeypatch):
         retriever_tool, "_get_retriever", lambda: _FakeRetriever(raises=True)
     )
 
-    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke(
+        {"messages": [HumanMessage(content="fee?")], "steps": 0}
+    )
     tool_msgs = [m for m in result["messages"] if isinstance(m, ToolMessage)]
     assert tool_msgs  # the failure surfaced as a ToolMessage
     assert isinstance(result["messages"][-1], AIMessage)
@@ -161,7 +163,9 @@ def test_compose_fails_safe_to_draft(monkeypatch):
     monkeypatch.setattr(G, "_get_llm", lambda: fake)
     monkeypatch.setattr(G, "_get_composer", lambda: _BoomComposer())
 
-    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke(
+        {"messages": [HumanMessage(content="fee?")], "steps": 0}
+    )
     assert result["messages"][-1].content == "The annual fee for Axis ACE is Rs. 499."
 
 
@@ -187,7 +191,9 @@ def test_runaway_loop_hits_fallback_and_still_answers(monkeypatch):
 
     monkeypatch.setattr(chain_mod, "build_answer_chain", lambda: _FakeChain())
 
-    result = G.build_agent_graph().invoke({"messages": [HumanMessage(content="fee?")], "steps": 0})
+    result = G.build_agent_graph().invoke(
+        {"messages": [HumanMessage(content="fee?")], "steps": 0}
+    )
     # The graph terminated (cap enforced) and produced the fallback answer.
     assert result["steps"] >= G.MAX_STEPS
     assert result["messages"][-1].content.startswith("Fallback answer")
@@ -212,7 +218,10 @@ def test_checkpointer_remembers_prior_turn_and_isolates_threads(monkeypatch):
 
     cfg = {"configurable": {"thread_id": "mem-remembers"}}
     G.app.invoke(
-        {"messages": [HumanMessage(content="I spend Rs.8000/mo on dining.")], "steps": 0},
+        {
+            "messages": [HumanMessage(content="I spend Rs.8000/mo on dining.")],
+            "steps": 0,
+        },
         cfg,
     )
     # Turn 2 on the SAME thread: the accumulated state carries turn 1's question.
@@ -258,3 +267,59 @@ def test_saved_profile_is_injected_into_system_prompt(monkeypatch, tmp_path):
     )
     assert "KNOWN USER PROFILE" in captured["system"]
     assert "720" in captured["system"] and "dining" in captured["system"]
+
+
+# --- resume: an interrupted run continues, not recomputes (AI-4c memory mgmt) ---
+
+
+def test_ask_resumes_interrupted_run_instead_of_restarting(monkeypatch):
+    # If the checkpointer reports pending work (snapshot.next non-empty), ask() must
+    # resume with invoke(None) — reusing the finished nodes and their tokens — not
+    # start a fresh run with the question again.
+    seen = {}
+
+    class _Snap:
+        next = ("compose",)
+        values = {"messages": [HumanMessage(content="q")]}
+
+    class _FakeApp:
+        def get_state(self, config):
+            return _Snap()
+
+        def invoke(self, inp, config):
+            seen["input"] = inp
+            return {
+                "messages": [HumanMessage("q"), AIMessage("resumed answer")],
+                "steps": 3,
+            }
+
+    monkeypatch.setattr(G, "app", _FakeApp())
+    result = G.ask("q", thread_id="t1")
+    assert seen["input"] is None  # resumed, not re-invoked with a new question
+    # sliced past the 1 prior message -> only the newly produced message
+    assert [type(m).__name__ for m in result["messages"]] == ["AIMessage"]
+
+
+def test_ask_starts_fresh_when_no_pending_run(monkeypatch):
+    # No pending work (snapshot.next empty) -> a normal fresh invoke with the question.
+    seen = {}
+
+    class _Snap:
+        next = ()
+        values = {}
+
+    class _FakeApp:
+        def get_state(self, config):
+            return _Snap()
+
+        def invoke(self, inp, config):
+            seen["input"] = inp
+            return {
+                "messages": [HumanMessage("q"), AIMessage("fresh answer")],
+                "steps": 1,
+            }
+
+    monkeypatch.setattr(G, "app", _FakeApp())
+    G.ask("q", thread_id="t1")
+    assert seen["input"] is not None  # a real input dict, not None
+    assert seen["input"]["messages"][0].content == "q"
