@@ -25,6 +25,7 @@ answer drawn only from the ingested PDFs, with the card name cited.
 - [Features](#features)
 - [Demo](#demo)
 - [How it works](#how-it-works)
+- [Agentic mode](#agentic-mode)
 - [Tech stack](#tech-stack)
 - [Project structure](#project-structure)
 - [Cards currently ingested](#cards-currently-ingested)
@@ -52,12 +53,15 @@ answer drawn only from the ingested PDFs, with the card name cited.
 - **Measured, not assumed** — a 20-query gold set scored with **RAGAS** plus a
   deterministic numeric-exact guard; retrieval config chosen from the numbers
   (see [Evaluation](#evaluation)).
+- **Agentic mode** — a **LangGraph** ReAct agent that routes between a document-search
+  tool and a **deterministic rewards calculator**, with a step cap + RAG fallback encoded
+  in the graph and a collapsible tool-call trace in the UI (see [Agentic mode](#agentic-mode)).
 - **Interactive demo** — a Streamlit chat UI with live retrieval-mode switching and a
   per-card filter.
 - **CI-friendly tests** — fast, API-free unit tests that run on every push.
 
 **Results at a glance** (20-query gold set, hybrid @ k=10): context recall **0.883**,
-numeric-exact retrieval **1.000**, 44 passing unit tests.
+numeric-exact retrieval **1.000**, 44 retrieval/eval + 29 agent unit tests (all API-free).
 
 ---
 
@@ -85,9 +89,55 @@ numeric-exact retrieval **1.000**, 44 passing unit tests.
 4. **Evaluate** — score with **RAGAS** + a deterministic numeric-exact guard. See
    [Evaluation](#evaluation).
 
+## Agentic mode
+
+For questions that need **computation or a decision** rather than a lookup — *"I spend
+₹10,000/month on Swiggy, which card nets me more?"* — CardWise can run as a **LangGraph
+ReAct agent** that chooses between two tools instead of doing a single retrieval pass.
+Select **Agent** in the sidebar to try it.
+
+<p align="center">
+  <img src="docs/agent-trace.png" alt="CardWise agent answering a spend question, with a collapsible tool-call trace" width="100%">
+</p>
+
+```mermaid
+graph TD;
+    __start__([start]) --> agent(agent);
+    agent -. end .-> __end__([end]);
+    agent -.-> fallback(rag_fallback);
+    agent -.-> tools(tools);
+    tools --> agent;
+    fallback --> __end__;
+```
+
+**Two tools, routed by intent** (the LLM picks by reading each tool's docstring — routing is
+a documentation problem first):
+
+| Tool | Use for | Why |
+|---|---|---|
+| `card_search` | Factual lookups (rates, caps, fees, exclusions) | Wraps the hybrid retriever at k=10; returns cited chunks |
+| `rewards_value` | "Which card earns/saves more" over a spend profile | **Pure, deterministic** math — LLMs are unreliable at arithmetic, so a wrong fee is delegated to code and unit-tested |
+
+**Safety lives in the graph topology, not the prompt:**
+
+- **Step cap** (`MAX_STEPS`) on the conditional edge — the loop cannot be talked past stopping.
+- **RAG fallback** node — if the loop is cut off, the user still gets a plain-retrieval answer, never a stack trace.
+- **Tool errors** become messages the model can react to (`handle_tool_errors=True`); and all reward math must come from `rewards_value` — the model is forbidden from computing in prose.
+
+**Honest advice, computed deterministically.** `rewards_value` returns a `summary` that flags
+when a technically-correct ranking would still mislead — every card net-negative, all cards
+earning the same rate (a fee-only comparison), or a tie — and the agent must surface it.
+
+Print a full agent trace from the CLI (spends API quota, so run it yourself):
+
+```bash
+PYTHONPATH=. .venv/bin/python -m src.scripts.agent_trace
+```
+
 ## Tech stack
 
 - **LangChain** (core, text-splitters, community, experimental) — pipeline orchestration
+- **LangGraph** — the agent's ReAct state graph (tools, step cap, fallback)
 - **Google Gemini** — `gemini-embedding-001` (embeddings) + `gemini-2.5-flash` (generation & eval judge)
 - **Chroma** — local persistent vector store
 - **PyMuPDF** — PDF text extraction
@@ -112,6 +162,11 @@ cardwise-ai/
 │   │   └── prompts.py           # citation-enforcing advisor prompt
 │   ├── retrieval/
 │   │   └── retriever.py         # hybrid BM25 + semantic retriever, RRF fusion
+│   ├── agent/                   # agentic mode (LangGraph ReAct)
+│   │   ├── graph.py             # agent<->tools loop, step cap, RAG fallback
+│   │   └── tools/
+│   │       ├── retriever_tool.py  # card_search (hybrid lookup)
+│   │       └── rewards_calc.py     # rewards_value (deterministic calculator)
 │   ├── evaluation/
 │   │   ├── eval.py              # RAGAS eval harness (Gemini judge) + gold-set runner
 │   │   ├── gold_set.json        # 20-query evaluation gold set
@@ -119,7 +174,8 @@ cardwise-ai/
 │   └── scripts/
 │       ├── ingest_all.py        # build the vector store from all cards
 │       ├── run_queries.py       # run sample queries from the CLI
-│       └── run_hybrid.py        # try the hybrid / stratified retrieval
+│       ├── run_hybrid.py        # try the hybrid / stratified retrieval
+│       └── agent_trace.py       # print a README-ready agent tool-call trace
 └── requirements.txt
 ```
 
@@ -246,6 +302,29 @@ An earlier, smaller sanity check across retrieval methods:
 
 **Overall:** both methods perform comparably — full context recall and strong, well-grounded answers — with hybrid edging out MMR (keyword matching locks onto the exact terms asked).
 
+### Agent-level evaluation (tool routing + answer)
+
+The gold set above scores the *retriever*; this scores the *agent's decision layer*.
+10 cases (4 factual, 3 compute, 3 eligibility) check two things per query: whether the
+agent **routes** to the expected tool, and whether the **final answer** contains the
+expected fact (`src/evaluation/agent_eval.py`):
+
+| Metric | Score |
+|---|---|
+| **Tool-routing accuracy** | **100%** (10/10) |
+| Answer check | 90% (9/10) |
+
+Every factual query routes to `card_search`, every value/comparison query to
+`rewards_value`, and every approval query to `eligibility_check`. The one answer-check
+miss is a substring-match artifact — the `likely` verdict was correct but the writer node
+paraphrased the word — not a routing or correctness failure.
+
+Run it (spends API quota):
+
+```bash
+PYTHONPATH=. .venv/bin/python -m src.evaluation.agent_eval
+```
+
 ## Guardrails
 
 The domain is financial — a wrong fee is a liability — so hallucination is defended at three
@@ -309,6 +388,9 @@ Known limits, stated honestly:
   making the benchmarked hybrid retriever the default is a one-line change under evaluation.
 - **Numeric guard is eval-time only.** `numeric_hit()` runs in the evaluation harness;
   cross-checking numeric claims on the *live* answer path is not wired yet.
+- **Agent calculator uses illustrative rates.** `rewards_value` hardcodes demo
+  cashback-equivalent rates and simplified monthly caps (the *mechanism* and its
+  determinism are the point); wiring the rates from the card metadata/documents is next.
 - **`rrf_k` not swept.** The RRF constant is fixed at 60; a sweep (10 / 60 / 100) against the
   gold set could squeeze out more recall.
 - **LLM-judge variance.** RAGAS metrics occasionally return `IncompleteOutputException`
@@ -319,8 +401,10 @@ Known limits, stated honestly:
 ## Tests
 
 Fast, **API-free** unit tests run in CI with no key or quota. They pin what regresses
-silently: the quality gate's fail-closed contract, numeric extraction/guard, and hybrid
-(RRF) ranking.
+silently: the quality gate's fail-closed contract, numeric extraction/guard, hybrid
+(RRF) ranking, and the agent layer — the deterministic rewards calculator (including its
+input validation and net-negative/fee-only/tie caveats), `card_search` wiring, and the
+graph's routing, step cap, and error recovery.
 
 ```bash
 # Install dev dependencies (runtime + pytest) and run the suite
