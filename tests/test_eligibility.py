@@ -58,7 +58,7 @@ def test_below_score_floor_is_unlikely():
 
 
 def test_income_is_a_hard_floor_even_with_a_great_score():
-    # The guide's bug: a top score with sub-floor income must NOT be "borderline".
+    # A top score with sub-floor income must be "unlikely", not "borderline".
     result = _call({"credit_score": 850, "annual_income": _SBI["min_income"] - 1})
     assert result["estimates"][_SBI["name"]] == "unlikely"
 

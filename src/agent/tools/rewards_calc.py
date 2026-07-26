@@ -4,7 +4,7 @@ Why a pure function and not the model: LLMs are unreliable at arithmetic, and in
 financial assistant a wrong number is a liability, not a UX bug. So the model
 decides *when* to compute (by choosing this tool from its docstring); this function
 decides *what* the numbers are — deterministically, and unit-tested with zero API
-cost. That determinism is the whole reason an agent beats plain RAG here.
+cost.
 
 The single input (`spend_profile_json`) is produced by the LLM, so it is untrusted:
 it is length-capped, parsed as JSON only (never eval'd), and validated against an

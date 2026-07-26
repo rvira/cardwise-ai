@@ -76,8 +76,8 @@ def test_hdfc_monthly_cap_is_applied():
 
 
 def test_summary_flags_net_negative_tie_and_fee_only_comparison():
-    # The screenshot case: Rs.100/day -> Rs.3,000/mo travel. All cards earn 1% on
-    # travel, so gross is identical (Rs.360) and every net is negative after fees.
+    # Rs.3,000/mo travel: all cards earn 1%, so gross is identical (Rs.360) and every
+    # net is negative after fees.
     summary = _call({"travel": 3000})["summary"]
     assert summary["all_net_negative"] is True  # don't sell a money-loser as "best"
     assert summary["no_rewards_difference"] is True  # it's a fee comparison only

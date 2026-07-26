@@ -46,7 +46,7 @@ def _parse_profile(profile_json: str) -> dict:
 
 
 def _estimate(profile: dict, req: dict) -> str:
-    """Three-tier honest heuristic. Income is a hard floor (guide's bug: it wasn't)."""
+    """Rate approval likelihood by score and income; income is a hard floor."""
     score, income = profile["credit_score"], profile["annual_income"]
     if score < req["min_score"] or income < req["min_income"]:
         return "unlikely"
