@@ -201,11 +201,11 @@ export default function CardWisePage() {
                   isStreaming: false,
                   error: {
                     title: isWaking
-                      ? "Backend is waking up"
+                      ? "Backend is starting or unavailable"
                       : "Could not complete request",
-                    detail: isWaking
-                      ? "The FastAPI server looks like it is starting from a cold sleep. Wait a few seconds and try again."
-                      : serverDetail,
+                    detail: serverDetail || (isWaking
+                      ? "The server looks like it is starting up. Wait a few seconds and try again."
+                      : "Please try again."),
                   },
                 }
               : m
@@ -335,8 +335,8 @@ export default function CardWisePage() {
                     ? "Request timed out"
                     : "Backend unreachable",
                   detail: isTimeout
-                    ? "The server took too long to respond—it may still be waking up. Please try again in a moment."
-                    : `Could not reach ${API_BASE_URL}/api/chat. Check that the FastAPI backend is running and NEXT_PUBLIC_API_URL is configured.`,
+                    ? "The server took too long to respond. Please try again in a moment."
+                    : "Could not reach the backend API. Please try again in a moment.",
                 },
               }
             : m
@@ -380,92 +380,103 @@ export default function CardWisePage() {
     CARD_OPTIONS.find((c) => c.id === cardId)?.label ?? "All cards";
 
   return (
-    <div className="flex min-h-screen flex-col">
-      {/* Header */}
-      <header className="sticky top-0 z-10 border-b border-stone-200 bg-stone-50/90 backdrop-blur">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-baseline gap-2.5">
-            <span className="text-base font-semibold tracking-tight text-stone-900">
-              CardWise
-            </span>
-            <span className="text-xs text-stone-500">
-              Credit card terms &amp; rewards assistant
-            </span>
-          </div>
+    <div className="flex min-h-screen flex-col lg:flex-row">
+      {/* Left sidebar */}
+      <aside className="flex w-full shrink-0 flex-col gap-6 border-b border-stone-200 bg-white p-5 lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:border-b-0 lg:border-r">
+        <div>
+          <span className="text-base font-semibold tracking-tight text-stone-900">
+            CardWise
+          </span>
+          <p className="mt-1 text-xs leading-relaxed text-stone-500">
+            Credit card terms &amp; rewards assistant
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Mode segmented control */}
-            <div
-              role="group"
-              aria-label="Retrieval mode"
-              className="inline-flex rounded-md border border-stone-200 bg-white p-0.5"
-            >
-              {MODE_OPTIONS.map((opt) => {
-                const active = mode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setMode(opt.value)}
-                    title={opt.hint}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                      active
-                        ? "bg-stone-900 text-stone-50"
-                        : "text-stone-600 hover:text-stone-900"
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+            Mode
+          </span>
+          <div
+            role="group"
+            aria-label="Retrieval mode"
+            className="flex flex-col gap-1"
+          >
+            {MODE_OPTIONS.map((opt) => {
+              const active = mode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setMode(opt.value)}
+                  className={`flex flex-col items-start rounded-md border px-3 py-2 text-left transition-colors ${
+                    active
+                      ? "border-stone-900 bg-stone-900 text-stone-50"
+                      : "border-stone-200 bg-white text-stone-700 hover:border-stone-300 hover:bg-stone-50"
+                  }`}
+                >
+                  <span className="text-xs font-medium">{opt.label}</span>
+                  <span
+                    className={`text-[11px] ${
+                      active ? "text-stone-300" : "text-stone-500"
                     }`}
                   >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Card filter */}
-            <label className="sr-only" htmlFor="card-filter">
-              Filter by card
-            </label>
-            <select
-              id="card-filter"
-              value={cardId}
-              onChange={(e) => setCardId(e.target.value)}
-              className="rounded-md border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-300"
-            >
-              {CARD_OPTIONS.map((card) => (
-                <option key={card.id} value={card.id}>
-                  {card.label}
-                </option>
-              ))}
-            </select>
-
-            {messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setMessages([])}
-                className="rounded-md px-2 py-1 text-xs text-stone-500 transition-colors hover:bg-stone-200/60 hover:text-stone-900"
-              >
-                Clear
-              </button>
-            )}
+                    {opt.hint}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
-      </header>
 
-      {/* Main conversation area */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6 sm:px-6">
-        {messages.length === 0 ? (
-          <div className="my-auto flex flex-col gap-6 py-10">
-            <div className="max-w-xl space-y-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-stone-900 sm:text-3xl">
-                Ask about card fees, rewards, and exclusions.
-              </h1>
-              <p className="text-sm leading-relaxed text-stone-600">
-                Answers are grounded in official policy documents with cited
-                sources. Switch between <strong className="font-medium text-stone-800">Hybrid</strong>,{" "}
-                <strong className="font-medium text-stone-800">MMR</strong>, or{" "}
-                <strong className="font-medium text-stone-800">Agent</strong>{" "}
-                mode above, or narrow the scope to a single card.
-              </p>
-            </div>
+        <div className="flex flex-col gap-2">
+          <label
+            className="text-[11px] font-semibold uppercase tracking-wider text-stone-500"
+            htmlFor="card-filter"
+          >
+            Card filter
+          </label>
+          <select
+            id="card-filter"
+            value={cardId}
+            onChange={(e) => setCardId(e.target.value)}
+            className="rounded-md border border-stone-200 bg-white px-2.5 py-2 text-xs font-medium text-stone-700 hover:border-stone-300"
+          >
+            {CARD_OPTIONS.map((card) => (
+              <option key={card.id} value={card.id}>
+                {card.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMessages([])}
+            className="mt-auto rounded-md border border-stone-200 px-3 py-2 text-xs font-medium text-stone-600 transition-colors hover:border-stone-300 hover:bg-stone-50 hover:text-stone-900"
+          >
+            Clear chat
+          </button>
+        )}
+      </aside>
+
+      {/* Main conversation column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 py-6 sm:px-6">
+          {messages.length === 0 ? (
+            <div className="my-auto flex flex-col gap-6 py-10">
+              <div className="max-w-xl space-y-2">
+                <h1 className="text-2xl font-semibold tracking-tight text-stone-900 sm:text-3xl">
+                  Ask about card fees, rewards, and exclusions.
+                </h1>
+                <p className="text-sm leading-relaxed text-stone-600">
+                  Answers are grounded in official policy documents with cited
+                  sources. Pick <strong className="font-medium text-stone-800">Hybrid</strong>,{" "}
+                  <strong className="font-medium text-stone-800">MMR</strong>, or{" "}
+                  <strong className="font-medium text-stone-800">Agent</strong>{" "}
+                  mode in the sidebar, or narrow the scope to a single card.
+                </p>
+              </div>
 
             <div className="grid gap-2 sm:grid-cols-3">
               {STARTER_PROMPTS.map((prompt) => (
@@ -678,11 +689,11 @@ export default function CardWisePage() {
             </button>
           </div>
           <p className="text-[11px] text-stone-500">
-            Press Enter to send, Shift+Enter for a new line · API:{" "}
-            <span className="font-mono">{API_BASE_URL}</span>
+            Press Enter to send, Shift+Enter for a new line
           </p>
         </form>
       </footer>
+      </div>
     </div>
   );
 }
