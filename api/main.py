@@ -44,6 +44,16 @@ _GREETING_RE = re.compile(
     r"^(hi+|hello+|hey+|yo|good\s+(morning|afternoon|evening)|thanks?|thank\s+you)[!.\s?]*$",
     re.IGNORECASE,
 )
+_META_RE = re.compile(
+    r"^(are\s+you\s+(an?\s+)?(ai\s+agent|ai\s+assistant|ai|agent|bot|llm|assistant|chatbot)|"
+    r"who\s+are\s+you|what\s+are\s+you|what\s+can\s+you\s+do|"
+    r"(which|what)\s+cards\s+(do\s+you\s+(support|have|cover)|are\s+available))[!.\s?]*$",
+    re.IGNORECASE,
+)
+_DECLINE_RE = re.compile(
+    r"do\s+not\s+contain\s+enough\s+information|not\s+mentioned\s+in\s+the\s+provided",
+    re.IGNORECASE,
+)
 _STOPWORDS = frozenset(
     {
         "i",
@@ -317,11 +327,14 @@ def _run_agent(question: str, card_id: str | None = None) -> tuple[str, list[dic
 
     system = SystemMessage(
         content=(
-            "You are CardWise, an advisor for three Indian credit cards (SBI SimplyCLICK, "
-            "Axis ACE, HDFC Millennia). Use `card_search` for policy rules, rates, caps, "
-            "fees, and exclusions. Use `rewards_value` for monthly spend calculations or "
-            "'which card earns more' math—never do reward math in prose. Cite the card name "
-            "and say when the documents do not cover something."
+            "You are CardWise, a credit card advisor ONLY for three Indian credit cards "
+            "(SBI SimplyCLICK, Axis ACE, HDFC Millennia). Stay strictly on credit card "
+            "topics: if the user asks an unrelated question (such as general math, coding, "
+            "or trivia), politely decline and ask them to ask about card fees, rewards, "
+            "exclusions, or spend comparisons instead. Use `card_search` for policy rules, "
+            "rates, caps, fees, and exclusions. Use `rewards_value` for monthly spend "
+            "calculations or 'which card earns more' math—never do reward math in prose. "
+            "Cite the card name and say when the documents do not cover something."
         )
     )
     messages = [system, HumanMessage(content=question)]
@@ -403,6 +416,18 @@ def chat(req: ChatRequest) -> ChatResponse:
             mode=req.mode,
         )
 
+    if _META_RE.match(question):
+        return ChatResponse(
+            answer=(
+                "I'm CardWise, an AI credit card assistant for **SBI SimplyCLICK**, **Axis ACE**, and **HDFC Millennia**. "
+                "In **Hybrid** and **MMR** modes I answer directly from the card policy PDFs with citations; "
+                "in **Agent** mode I can also run deterministic monthly reward comparisons."
+            ),
+            sources=[],
+            tool_trace=None,
+            mode=req.mode,
+        )
+
     tool_trace: list[dict] | None = None
     try:
         if req.mode == "agent":
@@ -418,16 +443,19 @@ def chat(req: ChatRequest) -> ChatResponse:
             detail=f"Backend error while answering question: {exc}",
         ) from exc
 
-    sources = [
-        {
-            "title": d["card_name"],
-            "card_id": d["card_id"],
-            "page": d["page"] or None,
-            "score": round(d["score"], 4),
-            "excerpt": d["content"][:280],
-        }
-        for d in docs[:6]
-    ]
+    if _DECLINE_RE.search(answer):
+        sources = []
+    else:
+        sources = [
+            {
+                "title": d["card_name"],
+                "card_id": d["card_id"],
+                "page": d["page"] or None,
+                "score": round(d["score"], 4),
+                "excerpt": d["content"][:280],
+            }
+            for d in docs[:6]
+        ]
 
     return ChatResponse(
         answer=answer,
