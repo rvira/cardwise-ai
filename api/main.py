@@ -20,10 +20,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import PromptTemplate
 from langchain_groq import ChatGroq
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pydantic import BaseModel, Field
 from rank_bm25 import BM25Okapi
 
-from src.ingestion.chunker import chunk_document
 from src.ingestion.loader import CARDS, load_card
 from src.rag.prompts import CARD_ADVISOR_PROMPT
 
@@ -70,10 +70,15 @@ def _load_corpus() -> tuple[list[dict], BM25Okapi]:
     chunks: list[dict] = []
     tokenized: list[list[str]] = []
 
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=800,
+        chunk_overlap=120,
+        separators=["\n\n", "\n", ". ", " ", ""],
+    )
+
     for card in CARDS:
         doc = load_card(card)
-        for lc_doc in chunk_document(doc.raw_text):
-            text = lc_doc.page_content
+        for text in splitter.split_text(doc.raw_text):
             chunks.append(
                 {
                     "content": text,
