@@ -13,12 +13,12 @@ CardWise only answers from the actual card PDFs you feed it. It cites the card i
   <img alt="Next.js" src="https://img.shields.io/badge/Next.js-Vercel-000000?logo=nextdotjs&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
-  <a href="https://cardwise-ai.vercel.app/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20demo-cardwise--ai.vercel.app-000000?logo=vercel&logoColor=white"></a>
+  <a href="https://cardwise-ai-beryl.vercel.app/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20demo-cardwise--ai--beryl.vercel.app-000000?logo=vercel&logoColor=white"></a>
 </p>
 
 You can ask something like *"What is the cashback rate for Axis ACE, and any exclusions?"* and get a grounded answer straight from the PDFs.
 
-Live demo: [cardwise-ai.vercel.app](https://cardwise-ai.vercel.app/)
+Live demo: [cardwise-ai-beryl.vercel.app](https://cardwise-ai-beryl.vercel.app/)
 
 <p align="center">
   <img src="docs/demo.gif" alt="CardWise answering a credit card question with cited sources" width="100%">
