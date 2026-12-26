@@ -69,7 +69,7 @@ class AgentState(TypedDict):
 
 import os
 
-_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 _models: dict = {}
 
 
