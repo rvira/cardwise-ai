@@ -1,0 +1,9 @@
+PyMuPDF==1.27.2.3
+python-dotenv==1.2.2
+langchain-core==1.4.7
+langchain-text-splitters==1.1.2
+langchain-groq>=0.3.0
+rank-bm25==0.2.2
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0

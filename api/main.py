@@ -1,4 +1,7 @@
-"""CardWise — FastAPI backend for the Next.js frontend.
+"""CardWise — lightweight FastAPI backend for Render free tier (BM25 + Groq).
+
+Uses in-memory BM25 retrieval directly over the card PDFs so it runs well
+under 512 MB RAM with no PyTorch, sentence-transformers, or ChromaDB needed.
 
 Run locally from the project root:
     uvicorn api.main:app --reload --port 8000
@@ -8,27 +11,32 @@ from __future__ import annotations
 
 import os
 import re
-import uuid
 from functools import lru_cache
-from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
+from rank_bm25 import BM25Okapi
+
+from src.ingestion.chunker import chunk_document
+from src.ingestion.loader import CARDS, load_card
+from src.rag.prompts import CARD_ADVISOR_PROMPT
 
 load_dotenv()
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CHROMA_DIR = PROJECT_ROOT / "chroma_db"
 MAX_QUESTION_LEN = 500
 _PAGE_RE = re.compile(r"\[PAGE (\d+)\]")
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 app = FastAPI(
     title="CardWise API",
-    description="RAG + LangGraph agent API for Indian credit card recommendations.",
-    version="1.0.0",
+    description="Lightweight BM25 + Groq API for Indian credit card recommendations.",
+    version="1.1.0",
 )
 
 _raw_origins = os.environ.get("ALLOWED_ORIGINS", "*").strip()
@@ -47,6 +55,67 @@ app.add_middleware(
 )
 
 
+def _tokenize(text: str) -> list[str]:
+    return _TOKEN_RE.findall(text.lower())
+
+
+def _page_label(content: str) -> str:
+    m = _PAGE_RE.search(content)
+    return m.group(1) if m else ""
+
+
+@lru_cache(maxsize=1)
+def _load_corpus() -> tuple[list[dict], BM25Okapi]:
+    """Load and chunk all card PDFs once into memory with a BM25 index."""
+    chunks: list[dict] = []
+    tokenized: list[list[str]] = []
+
+    for card in CARDS:
+        doc = load_card(card)
+        for lc_doc in chunk_document(doc.raw_text):
+            text = lc_doc.page_content
+            chunks.append(
+                {
+                    "content": text,
+                    "card_id": card["card_id"],
+                    "card_name": card["card_name"],
+                    "issuer": card["issuer"],
+                    "card_type": card["card_type"],
+                    "annual_fee": card["annual_fee"],
+                    "page": _page_label(text),
+                }
+            )
+            tokenized.append(_tokenize(text))
+
+    return chunks, BM25Okapi(tokenized)
+
+
+def _retrieve(question: str, card_id: str | None = None, k: int = 8) -> list[dict]:
+    chunks, bm25 = _load_corpus()
+    scores = bm25.get_scores(_tokenize(question))
+
+    ranked = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)
+    results: list[dict] = []
+    for idx, score in ranked:
+        item = chunks[idx]
+        if card_id and item["card_id"] != card_id:
+            continue
+        results.append({**item, "score": float(score)})
+        if len(results) >= k:
+            break
+    return results
+
+
+def _format_context(docs: list[dict]) -> str:
+    blocks = []
+    for i, d in enumerate(docs):
+        page_str = f" | p.{d['page']}" if d["page"] else ""
+        blocks.append(
+            f"[Source {i + 1} | {d['card_name']}{page_str}]\n{d['content']}"
+        )
+    return "\n\n".join(blocks)
+
+
 def _require_api_key() -> None:
     key = os.environ.get("GROQ_API_KEY", "").strip()
     if not key or key == "your-groq-api-key-here":
@@ -56,71 +125,17 @@ def _require_api_key() -> None:
         )
 
 
-def _require_chroma_db() -> str:
-    if not CHROMA_DIR.exists() or not any(CHROMA_DIR.iterdir()):
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Knowledge base (chroma_db) is missing. "
-                "Run `python -m src.scripts.ingest_all` to build it."
-            ),
-        )
-    return str(CHROMA_DIR)
-
-
 @lru_cache(maxsize=1)
-def _get_vectorstore():
-    from src.vectorstore.embedder import load_vectorstore
-
-    persist_dir = _require_chroma_db()
-    return load_vectorstore(persist_dir=persist_dir)
-
-
-@lru_cache(maxsize=1)
-def _get_hybrid_retriever():
-    from src.retrieval.retriever import build_hybrid_retriever
-
-    return build_hybrid_retriever(_get_vectorstore())
-
-
-@lru_cache(maxsize=1)
-def _get_answer_chain():
-    from src.rag.chain import build_answer_chain
-
-    return build_answer_chain()
-
-
-def _extract_page(text: str) -> int | None:
-    match = _PAGE_RE.search(text)
-    return int(match.group(1)) if match else None
-
-
-def _doc_to_source(doc, idx: int) -> dict:
-    meta = doc.metadata or {}
-    return {
-        "source_number": idx + 1,
-        "card_id": meta.get("card_id"),
-        "card_name": meta.get("card_name", "Unknown"),
-        "issuer": meta.get("issuer"),
-        "page": _extract_page(doc.page_content),
-        "snippet": doc.page_content[:400],
-    }
-
-
-def _build_trace(messages, text_of) -> list[dict]:
-    steps = []
-    for m in messages:
-        tool_calls = getattr(m, "tool_calls", None) or []
-        steps.append(
-            {
-                "kind": type(m).__name__,
-                "content": text_of(m),
-                "tool_calls": [
-                    {"name": c["name"], "args": c["args"]} for c in tool_calls
-                ],
-            }
-        )
-    return steps
+def _build_chain():
+    prompt = PromptTemplate(
+        input_variables=["context", "question"],
+        template=CARD_ADVISOR_PROMPT,
+    )
+    llm = ChatGroq(
+        model=os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        temperature=0.0,
+    )
+    return prompt | llm | StrOutputParser()
 
 
 class ChatRequest(BaseModel):
@@ -135,133 +150,61 @@ class ChatResponse(BaseModel):
     answer: str
     sources: list[dict]
     tool_trace: list[dict] | None = None
-    mode: Literal["hybrid", "mmr", "agent"]
+    mode: str
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+def health() -> dict:
     return {"status": "ok"}
 
 
 @app.get("/api/cards")
-def list_cards() -> dict[str, list[dict]]:
-    _require_api_key()
-    _require_chroma_db()
-
-    try:
-        from src.retrieval.retriever import load_all_chunks
-
-        chunks = load_all_chunks(_get_vectorstore())
-        by_id: dict[str, dict] = {}
-        for chunk in chunks:
-            meta = chunk.metadata or {}
-            cid = meta.get("card_id") or meta.get("card_name")
-            if not cid or cid in by_id:
-                continue
-            by_id[cid] = {
-                "card_id": meta.get("card_id", cid),
-                "card_name": meta.get("card_name", cid),
-                "issuer": meta.get("issuer"),
-                "card_type": meta.get("card_type"),
-                "annual_fee": meta.get("annual_fee"),
+def list_cards() -> dict:
+    return {
+        "cards": [
+            {
+                "card_id": c["card_id"],
+                "card_name": c["card_name"],
+                "issuer": c["issuer"],
+                "card_type": c["card_type"],
+                "annual_fee": c["annual_fee"],
             }
-        cards = sorted(by_id.values(), key=lambda c: c["card_name"])
-        return {"cards": cards}
-    except HTTPException:
-        raise
-    except Exception as ex:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to load cards: {type(ex).__name__}: {ex}",
-        ) from ex
-
-
-def _resolve_card_name(card_id: str) -> str | None:
-    from src.retrieval.retriever import load_all_chunks
-
-    for chunk in load_all_chunks(_get_vectorstore()):
-        meta = chunk.metadata or {}
-        if meta.get("card_id") == card_id or meta.get("card_name") == card_id:
-            return meta.get("card_name")
-    return None
+            for c in CARDS
+        ]
+    }
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-def chat(request: ChatRequest) -> ChatResponse:
+def chat(req: ChatRequest) -> ChatResponse:
     _require_api_key()
-    _require_chroma_db()
-
-    question = request.question.strip()
+    question = req.question.strip()
     if not question:
-        raise HTTPException(status_code=400, detail="Question must not be empty.")
-
-    if request.mode == "agent":
-        try:
-            from src.agent.graph import ask, message_text
-        except ImportError as ex:
-            raise HTTPException(
-                status_code=503,
-                detail="Agent dependencies are not installed (langgraph).",
-            ) from ex
-
-        try:
-            thread_id = request.thread_id or uuid.uuid4().hex
-            result = ask(question, thread_id=thread_id, user_id=request.user_id)
-            messages = result["messages"]
-            answer = message_text(messages[-1])
-            trace = _build_trace(messages, message_text)
-            return ChatResponse(
-                answer=answer,
-                sources=[],
-                tool_trace=trace,
-                mode="agent",
-            )
-        except Exception as ex:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Agent execution failed: {type(ex).__name__}: {ex}",
-            ) from ex
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     try:
-        from src.rag.chain import format_with_citations
-        from src.retrieval.retriever import (
-            build_default_retriever,
-            stratified_retrieve,
-        )
-
-        card_name: str | None = None
-        if request.card_id:
-            card_name = _resolve_card_name(request.card_id)
-
-        if request.mode == "hybrid":
-            hybrid = _get_hybrid_retriever()
-            if card_name:
-                docs = stratified_retrieve(hybrid, question, [card_name])
-            else:
-                docs = hybrid.retrieve_rrf(question, k=10)
-        else:
-            overrides = (
-                {"filter": {"card_name": {"$in": [card_name]}}} if card_name else {}
-            )
-            docs = build_default_retriever(_get_vectorstore(), **overrides).invoke(
-                question
-            )
-
-        context = format_with_citations(docs)
-        answer = _get_answer_chain().invoke(
-            {"context": context, "question": question}
-        )
-        sources = [_doc_to_source(doc, i) for i, doc in enumerate(docs)]
-        return ChatResponse(
-            answer=answer,
-            sources=sources,
-            tool_trace=None,
-            mode=request.mode,
-        )
-    except HTTPException:
-        raise
-    except Exception as ex:
+        docs = _retrieve(question, card_id=req.card_id, k=8)
+        context = _format_context(docs)
+        answer = _build_chain().invoke({"context": context, "question": question})
+    except Exception as exc:
         raise HTTPException(
             status_code=500,
-            detail=f"Chat request failed: {type(ex).__name__}: {ex}",
-        ) from ex
+            detail=f"Backend error while answering question: {exc}",
+        ) from exc
+
+    sources = [
+        {
+            "title": d["card_name"],
+            "card_id": d["card_id"],
+            "page": d["page"] or None,
+            "score": round(d["score"], 3),
+            "excerpt": d["content"][:280],
+        }
+        for d in docs[:5]
+    ]
+
+    return ChatResponse(
+        answer=answer,
+        sources=sources,
+        tool_trace=None,
+        mode=req.mode,
+    )
