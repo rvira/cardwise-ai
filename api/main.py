@@ -32,6 +32,10 @@ load_dotenv()
 MAX_QUESTION_LEN = 500
 _PAGE_RE = re.compile(r"\[PAGE (\d+)\]")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_GREETING_RE = re.compile(
+    r"^(hi+|hello+|hey+|yo|good\s+(morning|afternoon|evening)|thanks?|thank\s+you)[!.\s?]*$",
+    re.IGNORECASE,
+)
 
 app = FastAPI(
     title="CardWise API",
@@ -56,7 +60,18 @@ app.add_middleware(
 
 
 def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text.lower())
+    tokens = _TOKEN_RE.findall(text.lower())
+    return tokens
+
+
+def _expand_query_tokens(question: str) -> list[str]:
+    tokens = _tokenize(question)
+    expanded = list(tokens)
+    if "reward" in tokens or "rewards" in tokens:
+        expanded.append("cashback")
+    if "cashback" in tokens:
+        expanded.extend(["reward", "points"])
+    return expanded
 
 
 def _page_label(content: str) -> str:
@@ -78,7 +93,11 @@ def _load_corpus() -> tuple[list[dict], BM25Okapi]:
 
     for card in CARDS:
         doc = load_card(card)
+        current_page = "1"
         for text in splitter.split_text(doc.raw_text):
+            pages = _PAGE_RE.findall(text)
+            if pages:
+                current_page = pages[0]
             chunks.append(
                 {
                     "content": text,
@@ -87,28 +106,52 @@ def _load_corpus() -> tuple[list[dict], BM25Okapi]:
                     "issuer": card["issuer"],
                     "card_type": card["card_type"],
                     "annual_fee": card["annual_fee"],
-                    "page": _page_label(text),
+                    "page": current_page,
                 }
             )
+            if pages:
+                current_page = pages[-1]
             tokenized.append(_tokenize(text))
 
     return chunks, BM25Okapi(tokenized)
 
 
-def _retrieve(question: str, card_id: str | None = None, k: int = 8) -> list[dict]:
+def _retrieve(question: str, card_id: str | None = None, k: int = 9) -> list[dict]:
     chunks, bm25 = _load_corpus()
-    scores = bm25.get_scores(_tokenize(question))
+    scores = bm25.get_scores(_expand_query_tokens(question))
 
     ranked = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)
-    results: list[dict] = []
+    if card_id:
+        results: list[dict] = []
+        for idx, score in ranked:
+            item = chunks[idx]
+            if item["card_id"] != card_id or score <= 0:
+                continue
+            results.append({**item, "score": float(score)})
+            if len(results) >= k:
+                break
+        return results
+
+    # When querying all cards, gather top hits per card then interleave so all cards appear in context & sources
+    per_card = max(2, k // max(len(CARDS), 1))
+    by_card: dict[str, list[dict]] = {c["card_id"]: [] for c in CARDS}
     for idx, score in ranked:
-        item = chunks[idx]
-        if card_id and item["card_id"] != card_id:
-            continue
-        results.append({**item, "score": float(score)})
-        if len(results) >= k:
+        if score <= 0:
             break
-    return results
+        item = chunks[idx]
+        cid = item["card_id"]
+        if len(by_card[cid]) < per_card:
+            by_card[cid].append({**item, "score": float(score)})
+        if all(len(v) >= per_card for v in by_card.values()):
+            break
+
+    results = []
+    for i in range(per_card):
+        for card in CARDS:
+            hits = by_card[card["card_id"]]
+            if i < len(hits):
+                results.append(hits[i])
+    return results[:k]
 
 
 def _format_context(docs: list[dict]) -> str:
@@ -186,8 +229,23 @@ def chat(req: ChatRequest) -> ChatResponse:
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
+    if _GREETING_RE.match(question):
+        return ChatResponse(
+            answer="Hi! Ask me about reward rates, cashback caps, fees, or exclusions for SBI SimplyCLICK, Axis ACE, or HDFC Millennia.",
+            sources=[],
+            tool_trace=None,
+            mode=req.mode,
+        )
+
     try:
-        docs = _retrieve(question, card_id=req.card_id, k=8)
+        docs = _retrieve(question, card_id=req.card_id, k=9)
+        if not docs:
+            return ChatResponse(
+                answer="The provided documents do not contain matching terms for that question. Try mentioning a card name or asking about cashback, reward points, fees, or exclusions.",
+                sources=[],
+                tool_trace=None,
+                mode=req.mode,
+            )
         context = _format_context(docs)
         answer = _build_chain().invoke({"context": context, "question": question})
     except Exception as exc:
@@ -204,7 +262,7 @@ def chat(req: ChatRequest) -> ChatResponse:
             "score": round(d["score"], 3),
             "excerpt": d["content"][:280],
         }
-        for d in docs[:5]
+        for d in docs[:6]
     ]
 
     return ChatResponse(

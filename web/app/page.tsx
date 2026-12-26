@@ -627,7 +627,17 @@ export default function CardWisePage() {
                               ),
                               td: ({ children }) => (
                                 <td className="border-t border-stone-100 px-3 py-2 align-top text-stone-700">
-                                  {children}
+                                  {React.Children.map(children, (child) => {
+                                    if (typeof child !== "string") return child;
+                                    const parts = child.split(/<br\s*\/?>/gi);
+                                    if (parts.length === 1) return child;
+                                    return parts.map((part, i) => (
+                                      <React.Fragment key={i}>
+                                        {i > 0 && <br />}
+                                        {part}
+                                      </React.Fragment>
+                                    ));
+                                  })}
                                 </td>
                               ),
                             }}
@@ -673,7 +683,9 @@ export default function CardWisePage() {
                                     <span className="font-mono text-[11px] text-stone-500">
                                       {[
                                         src.card_id,
-                                        src.page !== undefined
+                                        src.page !== undefined &&
+                                        src.page !== null &&
+                                        src.page !== ""
                                           ? `p. ${src.page}`
                                           : null,
                                         typeof src.score === "number"
