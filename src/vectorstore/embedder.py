@@ -1,11 +1,11 @@
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import Chroma
 from langchain_core.documents import Document as LCDoc
 from typing import List
 
 # Single source of truth — the SAME model must build the store and query it,
 # or vector distances are meaningless.
-EMBEDDING_MODEL = "models/gemini-embedding-001"
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 COLLECTION_NAME = "credit_cards"
 
 
@@ -15,7 +15,7 @@ def load_vectorstore(persist_dir="chroma_db") -> Chroma:
     return Chroma(
         persist_directory=persist_dir,
         collection_name=COLLECTION_NAME,
-        embedding_function=GoogleGenerativeAIEmbeddings(model=EMBEDDING_MODEL),
+        embedding_function=HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL),
     )
 
 
@@ -37,7 +37,7 @@ def build_vectorstore(
             }
         )
     # Must be the SAME embedding model used at query time — or distances are meaningless
-    embeddings = GoogleGenerativeAIEmbeddings(model=EMBEDDING_MODEL)
+    embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
     vs = Chroma.from_documents(
         documents=chunks,
         embedding=embeddings,

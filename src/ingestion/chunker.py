@@ -3,7 +3,7 @@ import time
 from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_experimental.text_splitter import SemanticChunker
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
 
 
 class RetryingEmbeddings(Embeddings):
@@ -67,7 +67,7 @@ def benchmark_chunking(raw_text: str) -> dict:
     # Strategy 3: Semantic (best coherence for reward tables)
     # GOOGLE_API_KEY is read from the environment (.env) by the client — never hardcode it
     embeddings = RetryingEmbeddings(
-        GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001")
+        HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
     )
     semantic = SemanticChunker(
         embeddings,

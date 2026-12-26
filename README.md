@@ -1,8 +1,8 @@
-# 💳 CardWise
+# CardWise
 
-> A retrieval-augmented generation (RAG) assistant that answers questions about credit cards
-> **grounded in the official card documents** — with mandatory source citations and a
-> "don't answer if the docs don't say so" guardrail against hallucination.
+I built CardWise because trying to compare credit cards by reading 40 page PDF terms and conditions is painful. Even worse, if you ask a normal chatbot about a card fee or a cashback cap, it will happily make up a number that sounds right.
+
+CardWise only answers from the actual card PDFs you feed it. It cites the card it pulled the info from, and if the document does not mention something, it just says so instead of guessing.
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
@@ -10,68 +10,29 @@
   <img alt="LangChain" src="https://img.shields.io/badge/LangChain-1.x-1C3C3C">
   <img alt="Chroma" src="https://img.shields.io/badge/Chroma-vector%20store-FF6F61">
   <img alt="RAGAS" src="https://img.shields.io/badge/RAGAS-evaluation-6E56CF">
-  <img alt="Streamlit" src="https://img.shields.io/badge/Streamlit-frontend-FF4B4B?logo=streamlit&logoColor=white">
+  <img alt="Next.js" src="https://img.shields.io/badge/Next.js-Vercel-000000?logo=nextdotjs&logoColor=white">
+  <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
-  <a href="https://cardwise-ai.streamlit.app/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20demo-cardwise--ai.streamlit.app-FF4B4B?logo=streamlit&logoColor=white"></a>
+  <a href="https://cardwise-ai.vercel.app/"><img alt="Live demo" src="https://img.shields.io/badge/Live%20demo-cardwise--ai.vercel.app-000000?logo=vercel&logoColor=white"></a>
 </p>
 
-Ask things like *"What is the cashback rate for Axis ACE, and any exclusions?"* and get an
-answer drawn only from the ingested PDFs, with the card name cited.
+You can ask something like *"What is the cashback rate for Axis ACE, and any exclusions?"* and get a grounded answer straight from the PDFs.
 
----
-
-## Contents
-
-- [Features](#features)
-- [Demo](#demo)
-- [How it works](#how-it-works)
-- [Agentic mode](#agentic-mode)
-- [Tech stack](#tech-stack)
-- [Project structure](#project-structure)
-- [Cards currently ingested](#cards-currently-ingested)
-- [Setup](#setup)
-- [Configuration](#configuration)
-- [Usage](#usage)
-- [Evaluation](#evaluation)
-- [Guardrails](#guardrails)
-- [Design decisions](#design-decisions)
-- [Limitations & roadmap](#limitations--roadmap)
-- [Tests](#tests)
-- [Contributing](#contributing)
-- [License](#license)
-
----
-
-## Features
-
-- **Hybrid retrieval** — dense (semantic) + BM25 (keyword) fused with **Reciprocal Rank
-  Fusion**, so exact-value queries ("what's the fee cap?") and conceptual ones both work.
-- **Grounded, cited answers** — every response is drawn only from the ingested PDFs and
-  cites the card it came from; the model declines when the documents are silent.
-- **Hallucination guardrails in depth** — an input quality gate, a citation-enforcing
-  prompt, and a numeric-claim validator (see [Guardrails](#guardrails)).
-- **Measured, not assumed** — a 20-query gold set scored with **RAGAS** plus a
-  deterministic numeric-exact guard; retrieval config chosen from the numbers
-  (see [Evaluation](#evaluation)).
-- **Agentic mode** — a **LangGraph** ReAct agent that routes between a document-search
-  tool and a **deterministic rewards calculator**, with a step cap + RAG fallback encoded
-  in the graph and a collapsible tool-call trace in the UI (see [Agentic mode](#agentic-mode)).
-- **Interactive demo** — a Streamlit chat UI with live retrieval-mode switching and a
-  per-card filter.
-- **CI-friendly tests** — fast, API-free unit tests that run on every push.
-
-**Results at a glance** (20-query gold set, hybrid @ k=10): context recall **0.883**,
-numeric-exact retrieval **1.000**, 44 retrieval/eval + 29 agent unit tests (all API-free).
-
----
-
-## Demo
-
-**▶ Try it live: [cardwise-ai.streamlit.app](https://cardwise-ai.streamlit.app/)**
+Live demo: [cardwise-ai.vercel.app](https://cardwise-ai.vercel.app/)
 
 <p align="center">
-  <img src="docs/demo.gif" alt="CardWise answering a credit-card question with cited sources" width="100%">
+  <img src="docs/demo.gif" alt="CardWise answering a credit card question with cited sources" width="100%">
 </p>
+
+## What it does
+
+* **Hybrid search:** It combines dense semantic search with BM25 keyword search using Reciprocal Rank Fusion. That way both normal questions and exact lookups like fee caps actually work.
+* **Grounded answers with citations:** Every reply comes from the ingested PDFs and names the card it used. When the docs are quiet, it declines to answer.
+* **Three layers of guardrails:** There is an input check before embedding, a prompt that forces citations, and a deterministic numeric validator for checking figures.
+* **Actually measured:** I tested it against a 20 query gold set using RAGAS plus a deterministic numeric exact check. On hybrid at k=10, context recall hit **0.883** and numeric exact retrieval hit **1.000**.
+* **Agent mode:** A LangGraph ReAct agent decides when to search the docs and when to call a plain Python rewards calculator. It has a hard step cap and falls back to normal RAG if it gets stuck.
+* **Next.js chat UI with FastAPI backend:** The frontend deploys on Vercel so it loads immediately without going to sleep, and talks to a FastAPI server wrapping the RAG and agent code.
+* **API free unit tests:** 44 retrieval and eval tests plus 29 agent tests that run fast in CI without burning quota.
 
 ## How it works
 
@@ -79,25 +40,17 @@ numeric-exact retrieval **1.000**, 44 retrieval/eval + 29 agent unit tests (all 
   <img src="docs/architecture.svg" alt="CardWise RAG architecture" width="100%">
 </p>
 
-1. **Ingest** — extract text from card PDFs, split into overlapping chunks, embed with
-   `gemini-embedding-001`, and store in a persistent **Chroma** collection with per-card metadata.
-2. **Retrieve** — fetch relevant chunks via **MMR** (semantic + diversity) or **Hybrid**
-   (BM25 + semantic, fused with Reciprocal Rank Fusion); switch in the sidebar. Hybrid is the
-   benchmarked, recommended mode for exact-value and comparison queries.
-3. **Generate** — pass the chunks to `gemini-2.5-flash` through a citation-enforcing prompt
-   and stream the answer.
-4. **Evaluate** — score with **RAGAS** + a deterministic numeric-exact guard. See
-   [Evaluation](#evaluation).
+1. **Ingest:** Pull text out of the card PDFs, split it into overlapping chunks, embed with `gemini-embedding-001`, and save everything in a local Chroma store with card metadata.
+2. **Retrieve:** Grab relevant chunks using either MMR or hybrid search (BM25 plus semantic fused with RRF). You can switch between them in the sidebar.
+3. **Generate:** Hand those chunks to `gemini-2.5-flash` with a prompt that requires citations, then stream the answer back.
+4. **Evaluate:** Score the pipeline with RAGAS and a deterministic numeric exact check.
 
-## Agentic mode
+## Agent mode
 
-For questions that need **computation or a decision** rather than a lookup — *"I spend
-₹10,000/month on Swiggy, which card nets me more?"* — CardWise can run as a **LangGraph
-ReAct agent** that chooses between two tools instead of doing a single retrieval pass.
-Select **Agent** in the sidebar to try it.
+Sometimes you do not want a lookup, you want math. If you ask *"I spend ₹10,000 a month on Swiggy, which card nets me more?"*, switch the sidebar to **Agent**. It runs a LangGraph ReAct loop with two tools:
 
 <p align="center">
-  <img src="docs/agent-trace.png" alt="CardWise agent answering a spend question, with a collapsible tool-call trace" width="100%">
+  <img src="docs/agent-trace.png" alt="CardWise agent answering a spend question, with a collapsible tool call trace" width="100%">
 </p>
 
 ```mermaid
@@ -110,188 +63,147 @@ graph TD;
     fallback --> __end__;
 ```
 
-**Two tools, routed by intent** (the LLM picks by reading each tool's docstring — routing is
-a documentation problem first):
-
-| Tool | Use for | Why |
+| Tool | What it handles | Why it exists |
 |---|---|---|
-| `card_search` | Factual lookups (rates, caps, fees, exclusions) | Wraps the hybrid retriever at k=10; returns cited chunks |
-| `rewards_value` | "Which card earns/saves more" over a spend profile | **Pure, deterministic** math — LLMs are unreliable at arithmetic, so a wrong fee is delegated to code and unit-tested |
+| `card_search` | Rates, caps, fees, exclusions | Wraps the hybrid retriever at k=10 and returns cited chunks |
+| `rewards_value` | "Which card earns or saves more" for a spend profile | Pure Python math. LLMs are bad at arithmetic, so fees and rewards should live in tested code |
 
-**Safety lives in the graph topology, not the prompt:**
+Safety is built into the graph itself instead of just hoping the prompt behaves. There is a `MAX_STEPS` cap on the loop, a `rag_fallback` node so the user still gets a plain retrieval answer if the loop runs out of steps, and tool errors get turned into messages the model can react to (`handle_tool_errors=True`).
 
-- **Step cap** (`MAX_STEPS`) on the conditional edge — the loop cannot be talked past stopping.
-- **RAG fallback** node — if the loop is cut off, the user still gets a plain-retrieval answer, never a stack trace.
-- **Tool errors** become messages the model can react to (`handle_tool_errors=True`); and all reward math must come from `rewards_value` — the model is forbidden from computing in prose.
+The `rewards_value` tool also flags cases where a raw ranking could mislead you, like when every card is net negative after the fee, when every card earns the same rate, or when there is a tie.
 
-**Honest advice, computed deterministically.** `rewards_value` returns a `summary` that flags
-when a technically-correct ranking would still mislead — every card net-negative, all cards
-earning the same rate (a fee-only comparison), or a tie — and the agent must surface it.
-
-Print a full agent trace from the CLI (spends API quota, so run it yourself):
+To print a full agent trace from the terminal (this uses API quota):
 
 ```bash
 PYTHONPATH=. .venv/bin/python -m src.scripts.agent_trace
 ```
 
-## Tech stack
+## Stack
 
-- **LangChain** (core, text-splitters, community, experimental) — pipeline orchestration
-- **LangGraph** — the agent's ReAct state graph (tools, step cap, fallback)
-- **Google Gemini** — `gemini-embedding-001` (embeddings) + `gemini-2.5-flash` (generation & eval judge)
-- **Chroma** — local persistent vector store
-- **PyMuPDF** — PDF text extraction
-- **RAGAS** — RAG quality evaluation
-- **rank-bm25** — keyword scoring for the hybrid retriever's sparse leg
-- **Streamlit** — interactive demo frontend
+* LangChain for pipeline wiring
+* LangGraph for the agent state graph
+* Google Gemini (`gemini-embedding-001` for embeddings, `gemini-2.5-flash` for generation and judging)
+* Chroma as the local vector store
+* PyMuPDF for PDF text extraction
+* RAGAS for evaluation
+* `rank-bm25` for keyword scoring
+* FastAPI for the backend API
+* Next.js on Vercel for the frontend
 
-## Project structure
-
-```
-cardwise-ai/
-├── app.py                       # Streamlit chat UI (demo frontend)
-├── data/raw/                    # source card PDFs
-├── src/
-│   ├── ingestion/
-│   │   ├── loader.py            # PDF → text + quality_check
-│   │   └── chunker.py           # chunk_document() + benchmark_chunking()
-│   ├── vectorstore/
-│   │   └── embedder.py          # build_vectorstore() / load_vectorstore()
-│   ├── rag/
-│   │   ├── chain.py             # build_card_rag_chain() / build_answer_chain()
-│   │   └── prompts.py           # citation-enforcing advisor prompt
-│   ├── retrieval/
-│   │   └── retriever.py         # hybrid BM25 + semantic retriever, RRF fusion
-│   ├── agent/                   # agentic mode (LangGraph ReAct)
-│   │   ├── graph.py             # agent<->tools loop, step cap, RAG fallback
-│   │   └── tools/
-│   │       ├── retriever_tool.py  # card_search (hybrid lookup)
-│   │       └── rewards_calc.py     # rewards_value (deterministic calculator)
-│   ├── evaluation/
-│   │   ├── eval.py              # RAGAS eval harness (Gemini judge) + gold-set runner
-│   │   ├── gold_set.json        # 20-query evaluation gold set
-│   │   └── numeric_validator.py # numeric-claim extraction + numeric-hit guard
-│   └── scripts/
-│       ├── ingest_all.py        # build the vector store from all cards
-│       ├── run_queries.py       # run sample queries from the CLI
-│       ├── run_hybrid.py        # try the hybrid / stratified retrieval
-│       └── agent_trace.py       # print a README-ready agent tool-call trace
-└── requirements.txt
-```
-
-## Cards currently ingested
+## Cards currently loaded
 
 | Card | Issuer | Type | Annual fee |
 |---|---|---|---|
-| SBI SimplyCLICK | SBI Card | online-shopping | ₹499 |
+| SBI SimplyCLICK | SBI Card | online shopping | ₹499 |
 | Axis ACE | Axis Bank | cashback | ₹499 |
 | HDFC Millennia | HDFC Bank | cashback | ₹1000 |
 
 ## Setup
 
 ```bash
-# 1. Create a virtual environment and install dependencies
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-
-# 2. Add your Gemini API key (never commit this file)
 echo "GOOGLE_API_KEY=your_key_here" > .env
 ```
 
-`.env` is gitignored — the key is read from the environment at runtime and is never hardcoded
-or sent to the browser.
-
-## Configuration
-
-Sensible defaults are baked in; the knobs worth knowing:
-
-| Setting | Default | Where |
-|---|---|---|
-| `GOOGLE_API_KEY` | — (required) | `.env` / environment |
-| Embedding model | `gemini-embedding-001` | `EMBEDDING_MODEL` in [embedder.py](src/vectorstore/embedder.py) |
-| Generation & judge model | `gemini-2.5-flash` | [chain.py](src/rag/chain.py) / [eval.py](src/evaluation/eval.py) |
-| Retrieval budget `k` | `10` | `as_runnable` in [retriever.py](src/retrieval/retriever.py) |
-| RRF constant `rrf_k` | `60` | `reciprocal_rank_fusion` in [retriever.py](src/retrieval/retriever.py) |
-| Chroma persist dir | `chroma_db/` | `persist_dir` in [embedder.py](src/vectorstore/embedder.py) |
-
-> **Note:** the store must be built and queried with the *same* embedding model — changing
-> `EMBEDDING_MODEL` requires re-running the ingest.
+`.env` is gitignored so your key stays out of the repo.
 
 ## Usage
 
 ```bash
-# Build the vector store (run once, or after changing the card set)
+# Build the vector store (run once, or whenever you change the PDFs)
 PYTHONPATH=. .venv/bin/python -m src.scripts.ingest_all
 
-# Launch the interactive frontend  →  http://localhost:8501
-PYTHONPATH=. .venv/bin/streamlit run app.py
+# Start the FastAPI backend at http://localhost:8000
+PYTHONPATH=. .venv/bin/uvicorn api.main:app --reload --port 8000
 
-# Run sample queries from the terminal
+# Start the Next.js frontend at http://localhost:3000
+cd web && npm install && npm run dev
+
+# Run sample queries in the terminal
 PYTHONPATH=. .venv/bin/python -m src.scripts.run_queries
 
-# Try the experimental hybrid + stratified retrieval
+# Try the hybrid and stratified retrieval script
 PYTHONPATH=. .venv/bin/python -m src.scripts.run_hybrid
+```
+
+## Config
+
+Most defaults live right in the source files:
+
+| Setting | Default | Where |
+|---|---|---|
+| `GOOGLE_API_KEY` | required | `.env` or environment |
+| Embedding model | `gemini-embedding-001` | `EMBEDDING_MODEL` in [embedder.py](src/vectorstore/embedder.py) |
+| Generation and judge model | `gemini-2.5-flash` | [chain.py](src/rag/chain.py) and [eval.py](src/evaluation/eval.py) |
+| Retrieval budget `k` | `10` | `as_runnable` in [retriever.py](src/retrieval/retriever.py) |
+| RRF constant `rrf_k` | `60` | `reciprocal_rank_fusion` in [retriever.py](src/retrieval/retriever.py) |
+| Chroma persist dir | `chroma_db/` | `persist_dir` in [embedder.py](src/vectorstore/embedder.py) |
+
+Make sure you ingest and query with the same embedding model. If you change `EMBEDDING_MODEL`, rebuild the vector store.
+
+## Project layout
+
+```
+cardwise-ai/
+├── api/
+│   └── main.py                  # FastAPI backend (RAG and agent endpoints)
+├── web/                         # Next.js frontend for Vercel
+├── Dockerfile                   # container build for FastAPI backend
+├── render.yaml                  # Render blueprint for the API service
+├── data/raw/                    # source card PDFs
+├── src/
+│   ├── ingestion/
+│   │   ├── loader.py            # PDF text extraction and quality_check
+│   │   └── chunker.py           # chunking and benchmark helper
+│   ├── vectorstore/
+│   │   └── embedder.py          # build and load Chroma vector store
+│   ├── rag/
+│   │   ├── chain.py             # RAG chains
+│   │   └── prompts.py           # prompt that enforces citations
+│   ├── retrieval/
+│   │   └── retriever.py         # hybrid BM25 + semantic retriever with RRF
+│   ├── agent/
+│   │   ├── graph.py             # ReAct loop, step cap, RAG fallback
+│   │   └── tools/
+│   │       ├── retriever_tool.py  # card_search tool
+│   │       └── rewards_calc.py    # rewards_value calculator
+│   ├── evaluation/
+│   │   ├── eval.py              # RAGAS eval harness
+│   │   ├── gold_set.json        # 20 query gold set
+│   │   └── numeric_validator.py # numeric claim extraction and check
+│   └── scripts/
+│       ├── ingest_all.py        # build the vector store from all cards
+│       ├── run_queries.py       # run sample queries
+│       ├── run_hybrid.py        # test hybrid and stratified retrieval
+│       └── agent_trace.py       # print an agent tool call trace
+└── requirements.txt
 ```
 
 ## Evaluation
 
-The RAG pipeline is scored with **RAGAS** using `gemini-2.5-flash` as the judge and
-`gemini-embedding-001` for the embedding-based metric. Each question is scored across four
-metrics, all ranging **0 → 1** (higher is better):
-
-| Metric | What it measures | Inputs used |
-|---|---|---|
-| **Faithfulness** | Is every claim in the answer supported by the retrieved context? (anti-hallucination) | answer + contexts |
-| **Answer relevancy** | Does the answer actually address the question asked? | question + answer |
-| **Context precision** | Of the chunks retrieved, how many are actually relevant? (retrieval signal-to-noise) | question + contexts + reference |
-| **Context recall** | Did retrieval surface all the context needed to cover the reference answer? | question + contexts + reference |
+I scored the RAG pipeline with RAGAS using `gemini-2.5-flash` as the judge and `gemini-embedding-001` for embeddings. All four metrics run from 0 to 1, where higher is better: faithfulness, answer relevancy, context precision, and context recall.
 
 ```bash
-# Run the baseline eval (scores all questions; pass a smaller limit for a quick run)
-PYTHONPATH=. .venv/bin/python -m src.evaluation.eval             # MMR,    week1 (5 Q)
-PYTHONPATH=. .venv/bin/python -m src.evaluation.eval hybrid      # hybrid, week1 (5 Q)
-PYTHONPATH=. .venv/bin/python -m src.evaluation.eval hybrid gold # hybrid, 20-query gold set
+PYTHONPATH=. .venv/bin/python -m src.evaluation.eval             # MMR, week 1 (5 Q)
+PYTHONPATH=. .venv/bin/python -m src.evaluation.eval hybrid      # hybrid, week 1 (5 Q)
+PYTHONPATH=. .venv/bin/python -m src.evaluation.eval hybrid gold # hybrid, 20 query gold set
 ```
 
 ### Gold set (20 queries)
 
-Retrieval is measured against a fixed **20-query gold set**
-([gold_set.json](src/evaluation/gold_set.json)) — a test matrix of **three cards × three
-failure modes**, scored by the *same* `run_baseline_eval`:
+The gold set in [gold_set.json](src/evaluation/gold_set.json) covers three cards across three query types: 7 numeric (exact values like `4%` or `Rs. 500`), 7 comparison ("which card for X"), and 6 conceptual (eligibility, redemption, how things work). Every answer is actually inside the PDF text so the score measures retrieval rather than missing data.
 
-| Type | Count | What it stress-tests | Retrieval leg exercised |
+Same 20 queries, same budget (`k=10`), only changing the retriever:
+
+| Retriever | Ctx Precision | Ctx Recall | Numeric exact |
 |---|---|---|---|
-| **numeric** | 7 | Exact values (`4%`, `Rs. 500`, `10,000`) | BM25 / keyword — where pure-dense fails |
-| **comparison** | 7 | "Which card for X" across cards | Card stratification — surface *all* relevant cards |
-| **conceptual** | 6 | How / eligibility / redemption | Dense / semantic — meaning, not tokens |
-
-- **Numeric is over-weighted** — pure-semantic can't tell "5%" from "1%", so those queries
-  are where hybrid must prove itself.
-- **Every answer is grounded in the PDF text** — annual-fee/FX queries were excluded
-  (those live in metadata, not chunks), so the gold answer measures the retriever, not the corpus.
-- **`expected_card_ids` + `expected_numeric`** drive deterministic, no-LLM checks
-  (ID-precision and the `numeric_hit` "zero fabricated fees" guard).
-- **Comparisons span 2–3 cards** (`c7` all three), doubling as stratification checks.
-
-### Before / after: dense-only vs hybrid (gold set, k=10)
-
-Same 20 queries, same retrieval budget (k=10) — only the fusion differs. RAGAS judge,
-higher is better:
-
-| Retriever | Ctx Precision | Ctx Recall | Numeric-exact |
-|---|---|---|---|
-| Dense only (semantic) | 0.630 | 0.829 | 1.000 |
+| Dense only | 0.630 | 0.829 | 1.000 |
 | **Hybrid (RRF)** | 0.619 | **0.883** | 1.000 |
 
-**Takeaway:** hybrid lifts context recall **0.829 → 0.883** (clears the ≥ 0.85 target) at
-equal precision. Numeric-exact is 1.000 for *both* — at k=10 a wide net over three cards
-always contains the number, so the metric saturates; BM25's edge is a *ranking* effect
-visible at smaller k. k=10 is the smallest budget that clears recall (up from 0.792 at k=6);
-stratification was tried and rejected — it starved single-card queries.
+Hybrid bumped context recall from 0.829 to 0.883 while keeping precision basically flat. Numeric exact hits 1.000 on both at `k=10` because pulling 10 chunks across only three cards almost always grabs the right number. I tried stratified retrieval too, but it starved single card queries so I dropped it.
 
-### Week-1 smoke scores (5 questions)
-
-An earlier, smaller sanity check across retrieval methods:
+### Early week 1 smoke check (5 questions)
 
 | Metric | MMR | Hybrid |
 |---|---|---|
@@ -300,26 +212,12 @@ An earlier, smaller sanity check across retrieval methods:
 | Context recall | 1.000 | 1.000 |
 | Context precision | 0.618 | 0.783 |
 
-**Overall:** both methods perform comparably — full context recall and strong, well-grounded answers — with hybrid edging out MMR (keyword matching locks onto the exact terms asked).
+### Agent evaluation
 
-### Agent-level evaluation (tool routing + answer)
+For the agent layer, 10 test cases (4 factual, 3 compute, 3 eligibility) check whether the agent picks the right tool and whether the final answer includes the expected fact ([agent_eval.py](src/evaluation/agent_eval.py)):
 
-The gold set above scores the *retriever*; this scores the *agent's decision layer*.
-10 cases (4 factual, 3 compute, 3 eligibility) check two things per query: whether the
-agent **routes** to the expected tool, and whether the **final answer** contains the
-expected fact (`src/evaluation/agent_eval.py`):
-
-| Metric | Score |
-|---|---|
-| **Tool-routing accuracy** | **100%** (10/10) |
-| Answer check | 90% (9/10) |
-
-Every factual query routes to `card_search`, every value/comparison query to
-`rewards_value`, and every approval query to `eligibility_check`. The one answer-check
-miss is a substring-match artifact — the `likely` verdict was correct but the writer node
-paraphrased the word — not a routing or correctness failure.
-
-Run it (spends API quota):
+* **Tool routing accuracy:** 100% (10/10)
+* **Answer check:** 90% (9/10). The one miss was just a substring check where the writer paraphrased the word `likely`.
 
 ```bash
 PYTHONPATH=. .venv/bin/python -m src.evaluation.agent_eval
@@ -327,110 +225,55 @@ PYTHONPATH=. .venv/bin/python -m src.evaluation.agent_eval
 
 ## Guardrails
 
-The domain is financial — a wrong fee is a liability — so hallucination is defended at three
-points, not one:
+Money stuff leaves very little room for made up numbers, so there are three checks:
 
-1. **Input gate** — `quality_check()` ([loader.py](src/ingestion/loader.py)) requires a
-   concrete earning rate (regex: `5%`, `10X`, `₹500`) before a PDF is embedded; in strict mode
-   it **fails closed**. Runs with zero API cost:
-
+1. **Input gate:** `quality_check()` in [loader.py](src/ingestion/loader.py) makes sure a PDF actually has earning rates (like `5%`, `10X`, or `₹500`) before embedding it. In strict mode it fails closed. You can run it with zero API cost:
    ```bash
    PYTHONPATH=. .venv/bin/python -m src.scripts.ingest_all --check-only
    ```
+2. **Generation:** The prompt in [prompts.py](src/rag/prompts.py) tells the model to stick to the context, cite the card, and refuse when the docs do not have the answer.
+3. **Output:** `numeric_validator.py` extracts numeric claims and checks whether the needed number showed up in the retrieved context. Right now this runs during eval, and wiring it into live responses is next.
 
-2. **Generation** — a citation-enforcing prompt ([prompts.py](src/rag/prompts.py)) makes the
-   model answer only from context, cite the card, and decline when the docs are silent.
+## Why I made certain choices
 
-3. **Output** — in `numeric_validator.py`, `extract_numeric_claims()` pulls numeric claims and
-   `numeric_hit()` deterministically checks the needed figure was retrieved (it powers the
-   eval's numeric-exact metric; wiring it into the live answer path is next).
+* **Hybrid over pure semantic:** Embedding search treats `$395` and `$350` as almost the same thing, which is terrible for exact card fees. Adding BM25 fixed that and lifted recall from 0.829 to 0.883.
+* **RRF over weighted sum:** BM25 and cosine scores live on totally different scales. RRF only looks at rank (`score = Σ 1/(rrf_k + rank)`), so there is no fragile normalization to tune.
+* **Indian card PDFs:** US card PDFs often leave out reward rates, while Indian T&Cs actually include them, giving the quality gate real numbers to verify.
+* **Chroma for now:** At under 100k chunks, local Chroma is simple and zero ops. Moving to something like Pinecone or Weaviate only starts making sense around 500k+ chunks or when you need managed hosting.
 
-> Regex layers are linear and length-capped to avoid catastrophic backtracking (ReDoS) on
-> untrusted PDF/LLM text.
+## Limits and what is next
 
----
+A few honest caveats:
 
-## Design decisions
-
-Deliberate choices, and the failure mode each avoids:
-
-- **Hybrid, not pure-semantic.** Embedding search ranks "$395" and "$350" as near-equal,
-  silently returning wrong amounts on exact-value queries; keyword scoring fixes it —
-  *measured* (recall 0.829 → 0.883 vs dense-only, numeric-exact 1.000), not assumed.
-- **Card-stratified retrieval.** `stratified_retrieve()` pulls top chunks *per card* so
-  "which card for X?" isn't biased toward the longest PDF.
-- **One embedding model as source of truth.** `EMBEDDING_MODEL` is defined once; build and
-  query must match, or vector distances are meaningless with no error to warn you.
-- **Indian-card corpus.** US card PDFs omit reward rates; the Indian T&Cs contain them — so
-  the quality gate and the assistant have concrete facts to work with.
-- **RRF, not weighted-sum.** BM25 and cosine scores aren't on comparable scales, so blending
-  needs unstable normalization. RRF fuses on **rank only** (`score = Σ 1/(rrf_k + rank)`) —
-  no normalization, one knob (`rrf_k`). Weighted-sum stays behind `fusion="weighted"`.
-
-### Vector store: Chroma, for now
-
-**Chroma** fits this stage: zero-ops, local, <100k chunks — retrieval *quality* is the
-bottleneck, not indexing. **Migrate to Pinecone/Weaviate** at ~500k+ chunks, multi-tenant
-needs, or managed HNSW for uptime — an *operational* win, not better recall. Low-risk:
-retrieval sits behind the single `HybridRetriever` interface.
-
-
----
-
-## Limitations & roadmap
-
-Known limits, stated honestly:
-
-- **Demo-scale corpus.** Three cards are ingested. The architecture scales, but retrieval
-  numbers are reported on a small corpus — e.g. numeric-exact retrieval *saturates* at high
-  `k` because a wide net over three cards always contains the answer.
-- **Hybrid is benchmarked but not the UI default.** The sidebar still defaults to MMR;
-  making the benchmarked hybrid retriever the default is a one-line change under evaluation.
-- **Numeric guard is eval-time only.** `numeric_hit()` runs in the evaluation harness;
-  cross-checking numeric claims on the *live* answer path is not wired yet.
-- **Agent calculator uses illustrative rates.** `rewards_value` hardcodes demo
-  cashback-equivalent rates and simplified monthly caps (the *mechanism* and its
-  determinism are the point); wiring the rates from the card metadata/documents is next.
-- **`rrf_k` not swept.** The RRF constant is fixed at 60; a sweep (10 / 60 / 100) against the
-  gold set could squeeze out more recall.
-- **LLM-judge variance.** RAGAS metrics occasionally return `IncompleteOutputException`
-  (judge truncation), so a metric may score on n < 20 for a given run.
-
----
+* Only three cards are ingested right now, so the numbers reflect a small corpus.
+* The sidebar still defaults to MMR even though hybrid tested better. Flipping the default is on the list.
+* `numeric_hit()` only runs during evaluation right now, not yet on every live answer.
+* `rewards_value` uses hardcoded demo rates and simplified monthly caps. Pulling those straight from card metadata is next.
+* `rrf_k` is stuck at 60 without a proper sweep.
+* RAGAS occasionally hits `IncompleteOutputException` when the judge truncates output, so some runs score fewer than 20 queries.
 
 ## Tests
 
-Fast, **API-free** unit tests run in CI with no key or quota. They pin what regresses
-silently: the quality gate's fail-closed contract, numeric extraction/guard, hybrid
-(RRF) ranking, and the agent layer — the deterministic rewards calculator (including its
-input validation and net-negative/fee-only/tie caveats), `card_search` wiring, and the
-graph's routing, step cap, and error recovery.
+The unit tests run completely API free with no key or quota needed. They cover the quality gate, numeric extraction, RRF ranking, the rewards calculator, `card_search` wiring, and the agent loop.
 
 ```bash
-# Install dev dependencies (runtime + pytest) and run the suite
 .venv/bin/pip install -r requirements-dev.txt
 PYTHONPATH=. .venv/bin/pytest -q
 ```
 
-CI runs this suite on every push and pull request to `main` (see the **CI** badge above),
-and a `ruff` lint + format check gates merges to `main`.
-
----
+CI runs pytest plus `ruff` on every push and pull request to `main`.
 
 ## Contributing
 
-1. Fork and create a feature branch off `main`.
-2. Install dev dependencies: `.venv/bin/pip install -r requirements-dev.txt`.
-3. Before opening a PR, run the checks that CI runs:
+1. Fork the repo and make a branch off `main`.
+2. Install dev deps with `.venv/bin/pip install -r requirements-dev.txt`.
+3. Run the same checks CI runs before opening a PR:
    ```bash
    PYTHONPATH=. .venv/bin/pytest -q
    ruff check . && ruff format --check .
    ```
-4. Keep new logic covered by an API-free unit test where possible.
-
----
+4. Add an API free unit test for new logic where it makes sense.
 
 ## License
 
 Released under the [MIT License](LICENSE).
-

@@ -67,7 +67,9 @@ class AgentState(TypedDict):
     steps: int
 
 
-_MODEL = "gemini-2.5-flash"
+import os
+
+_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 _models: dict = {}
 
 
@@ -78,9 +80,9 @@ def _chat(temperature: float, *, tools=None):
     role is reused on every turn."""
     key = (temperature, bool(tools))
     if key not in _models:
-        from langchain_google_genai import ChatGoogleGenerativeAI
+        from langchain_groq import ChatGroq
 
-        model = ChatGoogleGenerativeAI(model=_MODEL, temperature=temperature)
+        model = ChatGroq(model=_MODEL, temperature=temperature)
         _models[key] = model.bind_tools(tools) if tools else model
     return _models[key]
 

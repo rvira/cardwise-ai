@@ -26,3 +26,13 @@ langgraph==1.2.9
 # Evaluation (RAGAS scored via Gemini's OpenAI-compatible endpoint)
 ragas==0.4.3
 openai==2.30.0
+
+# Groq LLM + local HuggingFace embeddings
+langchain-groq>=0.3.0
+langchain-huggingface>=0.1.0
+sentence-transformers>=3.0.0
+
+# FastAPI backend (for Next.js frontend)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0

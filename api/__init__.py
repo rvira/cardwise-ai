@@ -1,0 +1,1 @@
+"""CardWise FastAPI backend package."""

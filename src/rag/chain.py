@@ -1,6 +1,7 @@
+import os
 import re
 
-from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
@@ -34,8 +35,9 @@ def build_answer_chain():
     prompt = PromptTemplate(
         input_variables=["context", "question"], template=CARD_ADVISOR_PROMPT
     )
-    llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash", temperature=0.0
+    llm = ChatGroq(
+        model=os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+        temperature=0.0,
     )  # temp=0: non-negotiable
     return prompt | llm | StrOutputParser()
 
