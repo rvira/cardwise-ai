@@ -19,3 +19,10 @@ data/profiles/
 
 # Local working-instructions doc for Claude (not part of the project)
 CLAUDE.md
+
+# Next.js frontend build artifacts & local env
+web/node_modules/
+web/.next/
+web/.env.local
+web/next-env.d.ts
+web/tsconfig.tsbuildinfo
