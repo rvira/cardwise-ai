@@ -6,7 +6,8 @@ CardWise only answers from the actual card PDFs you feed it. It cites the card i
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
-  <img alt="Gemini" src="https://img.shields.io/badge/Google%20Gemini-2.5%20Flash-4285F4?logo=google&logoColor=white">
+  <img alt="Groq" src="https://img.shields.io/badge/Groq-openai%2Fgpt--oss--120b-F55036">
+  <img alt="FastEmbed" src="https://img.shields.io/badge/FastEmbed-ONNX-2563EB">
   <img alt="LangChain" src="https://img.shields.io/badge/LangChain-1.x-1C3C3C">
   <img alt="Chroma" src="https://img.shields.io/badge/Chroma-vector%20store-FF6F61">
   <img alt="RAGAS" src="https://img.shields.io/badge/RAGAS-evaluation-6E56CF">
@@ -40,9 +41,9 @@ Live demo: [cardwise-ai-beryl.vercel.app](https://cardwise-ai-beryl.vercel.app/)
   <img src="docs/architecture.svg" alt="CardWise RAG architecture" width="100%">
 </p>
 
-1. **Ingest:** Pull text out of the card PDFs, split it into overlapping chunks, embed with `gemini-embedding-001`, and save everything in a local Chroma store with card metadata.
+1. **Ingest:** Pull text out of the card PDFs, split it into overlapping chunks, and embed them either with FastEmbed (`BAAI/bge-small-en-v1.5` ONNX in the live API) or `sentence-transformers/all-MiniLM-L6-v2` into local Chroma.
 2. **Retrieve:** Grab relevant chunks using either MMR or hybrid search (BM25 plus semantic fused with RRF). You can switch between them in the sidebar.
-3. **Generate:** Hand those chunks to `gemini-2.5-flash` with a prompt that requires citations, then stream the answer back.
+3. **Generate:** Hand those chunks to Groq (`openai/gpt-oss-120b`) with a prompt that requires citations, then return the answer.
 4. **Evaluate:** Score the pipeline with RAGAS and a deterministic numeric exact check.
 
 ## Agent mode
@@ -82,8 +83,9 @@ PYTHONPATH=. .venv/bin/python -m src.scripts.agent_trace
 
 * LangChain for pipeline wiring
 * LangGraph for the agent state graph
-* Google Gemini (`gemini-embedding-001` for embeddings, `gemini-2.5-flash` for generation and judging)
-* Chroma as the local vector store
+* Groq (`openai/gpt-oss-120b`) for generation and agent tool calling
+* FastEmbed (`BAAI/bge-small-en-v1.5` ONNX) for lightweight production embeddings
+* Chroma and HuggingFace `all-MiniLM-L6-v2` for local vector storage and evals
 * PyMuPDF for PDF text extraction
 * RAGAS for evaluation
 * `rank-bm25` for keyword scoring
@@ -103,7 +105,7 @@ PYTHONPATH=. .venv/bin/python -m src.scripts.agent_trace
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-echo "GOOGLE_API_KEY=your_key_here" > .env
+echo "GROQ_API_KEY=your_key_here" > .env
 ```
 
 `.env` is gitignored so your key stays out of the repo.
@@ -133,9 +135,10 @@ Most defaults live right in the source files:
 
 | Setting | Default | Where |
 |---|---|---|
-| `GOOGLE_API_KEY` | required | `.env` or environment |
-| Embedding model | `gemini-embedding-001` | `EMBEDDING_MODEL` in [embedder.py](src/vectorstore/embedder.py) |
-| Generation and judge model | `gemini-2.5-flash` | [chain.py](src/rag/chain.py) and [eval.py](src/evaluation/eval.py) |
+| `GROQ_API_KEY` | required | `.env` or environment |
+| API embedding model | `BAAI/bge-small-en-v1.5` | `EMBED_MODEL` in [api/main.py](api/main.py) |
+| Local Chroma embedding model | `sentence-transformers/all-MiniLM-L6-v2` | `EMBEDDING_MODEL` in [embedder.py](src/vectorstore/embedder.py) |
+| Generation model | `openai/gpt-oss-120b` | [api/main.py](api/main.py), [chain.py](src/rag/chain.py), [graph.py](src/agent/graph.py) |
 | Retrieval budget `k` | `10` | `as_runnable` in [retriever.py](src/retrieval/retriever.py) |
 | RRF constant `rrf_k` | `60` | `reciprocal_rank_fusion` in [retriever.py](src/retrieval/retriever.py) |
 | Chroma persist dir | `chroma_db/` | `persist_dir` in [embedder.py](src/vectorstore/embedder.py) |
