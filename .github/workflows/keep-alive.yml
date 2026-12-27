@@ -1,0 +1,13 @@
+name: Keep Render API Alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render health endpoint
+        run: curl --fail --silent --show-error --max-time 20 https://cardwise-api-4ra8.onrender.com/health

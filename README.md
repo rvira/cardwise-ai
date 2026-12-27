@@ -151,6 +151,8 @@ cardwise-ai/
 ├── web/                         # Next.js frontend for Vercel
 ├── Dockerfile                   # container build for FastAPI backend
 ├── render.yaml                  # Render blueprint for the API service
+├── .github/workflows/
+│   └── keep-alive.yml           # pings /health every 10 minutes so Render stays awake
 ├── data/raw/                    # source card PDFs
 ├── src/
 │   ├── ingestion/
@@ -261,7 +263,7 @@ The unit tests run completely API free with no key or quota needed. They cover t
 PYTHONPATH=. .venv/bin/pytest -q
 ```
 
-CI runs pytest plus `ruff` on every push and pull request to `main`.
+CI runs pytest plus `ruff` on every push and pull request to `main`. A scheduled workflow in [keep-alive.yml](.github/workflows/keep-alive.yml) also hits the Render `/health` endpoint every 10 minutes so the free backend stays warm.
 
 ## Contributing
 
