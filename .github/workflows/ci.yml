@@ -17,6 +17,7 @@ jobs:
       - name: Run unit tests
         env:
           GOOGLE_API_KEY: ""
+          GROQ_API_KEY: ""
         run: pytest -q
   lint:
     runs-on: ubuntu-latest

@@ -205,9 +205,7 @@ def _retrieve(
     dense_sims = vecs @ q_vec
 
     candidate_indices = [
-        i
-        for i, c in enumerate(chunks)
-        if not card_id or c["card_id"] == card_id
+        i for i, c in enumerate(chunks) if not card_id or c["card_id"] == card_id
     ]
     if not candidate_indices:
         return []
@@ -249,9 +247,9 @@ def _retrieve(
         rrf_scores[idx] = rrf_scores.get(idx, 0.0) + 1.0 / (rrf_k + rank + 1)
 
     if card_id:
-        top_indices = sorted(
-            rrf_scores, key=lambda idx: rrf_scores[idx], reverse=True
-        )[:k]
+        top_indices = sorted(rrf_scores, key=lambda idx: rrf_scores[idx], reverse=True)[
+            :k
+        ]
         return [{**chunks[idx], "score": float(rrf_scores[idx])} for idx in top_indices]
 
     # Across all cards, stratify and interleave so every card appears in context & sources
@@ -278,9 +276,7 @@ def _format_context(docs: list[dict]) -> str:
     blocks = []
     for i, d in enumerate(docs):
         page_str = f" | p.{d['page']}" if d["page"] else ""
-        blocks.append(
-            f"[Source {i + 1} | {d['card_name']}{page_str}]\n{d['content']}"
-        )
+        blocks.append(f"[Source {i + 1} | {d['card_name']}{page_str}]\n{d['content']}")
     return "\n\n".join(blocks)
 
 
@@ -309,7 +305,9 @@ def _build_chain():
     return prompt | _get_llm() | StrOutputParser()
 
 
-def _run_agent(question: str, card_id: str | None = None) -> tuple[str, list[dict], list[dict]]:
+def _run_agent(
+    question: str, card_id: str | None = None
+) -> tuple[str, list[dict], list[dict]]:
     """Lightweight tool-calling agent using Hybrid RRF search + deterministic rewards_value."""
     captured_docs: list[dict] = []
 
@@ -345,7 +343,11 @@ def _run_agent(question: str, card_id: str | None = None) -> tuple[str, list[dic
         messages.append(ai_msg)
         tool_calls = getattr(ai_msg, "tool_calls", None) or []
         if not tool_calls:
-            answer = ai_msg.content if isinstance(ai_msg.content, str) else str(ai_msg.content)
+            answer = (
+                ai_msg.content
+                if isinstance(ai_msg.content, str)
+                else str(ai_msg.content)
+            )
             return answer, captured_docs, trace
 
         for tc in tool_calls:
@@ -353,7 +355,11 @@ def _run_agent(question: str, card_id: str | None = None) -> tuple[str, list[dic
             args = tc.get("args", {})
             fn = tool_map.get(name)
             try:
-                out = fn.invoke(args) if fn else json.dumps({"error": f"Unknown tool: {name}"})
+                out = (
+                    fn.invoke(args)
+                    if fn
+                    else json.dumps({"error": f"Unknown tool: {name}"})
+                )
             except Exception as exc:
                 out = json.dumps({"error": str(exc)})
             trace.append({"tool": name, "input": args, "output": out})
@@ -361,7 +367,9 @@ def _run_agent(question: str, card_id: str | None = None) -> tuple[str, list[dic
 
     # Fallback to plain Hybrid RAG if step cap reached
     docs = captured_docs or _retrieve(question, mode="hybrid", card_id=card_id, k=10)
-    answer = _build_chain().invoke({"context": _format_context(docs), "question": question})
+    answer = _build_chain().invoke(
+        {"context": _format_context(docs), "question": question}
+    )
     return answer, docs, trace
 
 

@@ -9,6 +9,7 @@ The LLM is built lazily so importing the graph needs no API key (keeps tests API
 
 from __future__ import annotations
 
+import os
 from typing import Annotated, TypedDict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -66,8 +67,6 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     steps: int
 
-
-import os
 
 _MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
 _models: dict = {}
@@ -286,7 +285,9 @@ def ask(question: str, thread_id: str = "default", user_id: str | None = None) -
         result = dict(app.invoke(None, config))
     else:
         result = dict(
-            app.invoke({"messages": [HumanMessage(content=question)], "steps": 0}, config)
+            app.invoke(
+                {"messages": [HumanMessage(content=question)], "steps": 0}, config
+            )
         )
     result["messages"] = result["messages"][len(prior) :]
     return result

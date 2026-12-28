@@ -32,9 +32,15 @@ def test_answer_ok_true_when_expect_is_none():
 
 
 def test_answer_ok_false_when_expected_token_absent():
-    case = {"type": "eligibility", "tool": "eligibility_check",
-            "expect": "borderline", "q": "x"}
-    assert score_case(case, ["eligibility_check"], "you are likely")["answer_ok"] is False
+    case = {
+        "type": "eligibility",
+        "tool": "eligibility_check",
+        "expect": "borderline",
+        "q": "x",
+    }
+    assert (
+        score_case(case, ["eligibility_check"], "you are likely")["answer_ok"] is False
+    )
 
 
 def test_to_markdown_has_table_and_summary():

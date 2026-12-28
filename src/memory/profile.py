@@ -154,18 +154,39 @@ def format_profile(profile: dict) -> str:
 # --- best-effort extraction (deterministic, API-free) ------------------------
 # Merchants/keywords -> the tool's spend categories (mirrors the system prompt's map).
 _KEYWORD_TO_CATEGORY = {
-    "dining": "dining", "food": "dining", "swiggy": "dining", "zomato": "dining",
-    "restaurant": "dining", "restaurants": "dining",
-    "online": "online", "amazon": "online", "flipkart": "online", "shopping": "online",
-    "bills": "bills", "bill": "bills", "utility": "bills", "utilities": "bills",
-    "recharge": "bills", "recharges": "bills",
-    "grocery": "grocery", "groceries": "grocery",
-    "travel": "travel", "flight": "travel", "flights": "travel", "hotel": "travel",
+    "dining": "dining",
+    "food": "dining",
+    "swiggy": "dining",
+    "zomato": "dining",
+    "restaurant": "dining",
+    "restaurants": "dining",
+    "online": "online",
+    "amazon": "online",
+    "flipkart": "online",
+    "shopping": "online",
+    "bills": "bills",
+    "bill": "bills",
+    "utility": "bills",
+    "utilities": "bills",
+    "recharge": "bills",
+    "recharges": "bills",
+    "grocery": "grocery",
+    "groceries": "grocery",
+    "travel": "travel",
+    "flight": "travel",
+    "flights": "travel",
+    "hotel": "travel",
     "hotels": "travel",
     "other": "other",
 }
-_MULTIPLIER = {"lakh": 100_000, "lakhs": 100_000, "lac": 100_000, "l": 100_000,
-               "k": 1_000, "thousand": 1_000}
+_MULTIPLIER = {
+    "lakh": 100_000,
+    "lakhs": 100_000,
+    "lac": 100_000,
+    "l": 100_000,
+    "k": 1_000,
+    "thousand": 1_000,
+}
 
 _SCORE_RE = re.compile(r"credit\s+score\s*(?:is|of|:|=)?\s*(\d{3})", re.I)
 _INCOME_RE = re.compile(
