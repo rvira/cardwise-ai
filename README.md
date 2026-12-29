@@ -6,6 +6,7 @@ CardWise only answers from the actual card PDFs you feed it. It cites the card i
 
 <p align="center">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white">
+  <a href="https://github.com/rvira/cardwise-ai/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rvira/cardwise-ai/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Groq" src="https://img.shields.io/badge/Groq-openai%2Fgpt--oss--120b-F55036">
   <img alt="FastEmbed" src="https://img.shields.io/badge/FastEmbed-ONNX-2563EB">
   <img alt="LangChain" src="https://img.shields.io/badge/LangChain-1.x-1C3C3C">
